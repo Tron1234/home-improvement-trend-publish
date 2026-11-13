@@ -268,13 +268,19 @@ function resolveImageGeneratorType(
     "provider"
   ],
   usage: "cover",
-): ImageGeneratorType.ALIYUN_POSTER | ImageGeneratorType.MINIMAX_IMAGE;
+):
+  | ImageGeneratorType.ALIYUN_POSTER
+  | ImageGeneratorType.MINIMAX_IMAGE
+  | ImageGeneratorType.COMFYUI_IMAGE;
 function resolveImageGeneratorType(
   provider: ResolvedTrendPublishConfig["features"]["article"]["bodyImages"][
     "provider"
   ],
   usage: "body",
-): ImageGeneratorType.ALIYUN_IMAGE | ImageGeneratorType.MINIMAX_IMAGE;
+):
+  | ImageGeneratorType.ALIYUN_IMAGE
+  | ImageGeneratorType.MINIMAX_IMAGE
+  | ImageGeneratorType.COMFYUI_IMAGE;
 function resolveImageGeneratorType(
   provider: ResolvedTrendPublishConfig["features"]["article"]["cover"][
     "provider"
@@ -283,7 +289,8 @@ function resolveImageGeneratorType(
 ):
   | ImageGeneratorType.ALIYUN_POSTER
   | ImageGeneratorType.ALIYUN_IMAGE
-  | ImageGeneratorType.MINIMAX_IMAGE {
+  | ImageGeneratorType.MINIMAX_IMAGE
+  | ImageGeneratorType.COMFYUI_IMAGE {
   switch (provider) {
     case "dashscope":
       return usage === "cover"
@@ -291,6 +298,8 @@ function resolveImageGeneratorType(
         : ImageGeneratorType.ALIYUN_IMAGE;
     case "minimax":
       return ImageGeneratorType.MINIMAX_IMAGE;
+    case "comfyui":
+      return ImageGeneratorType.COMFYUI_IMAGE;
   }
 }
 
@@ -302,5 +311,7 @@ function resolveEmbeddingProviderType(
   switch (provider) {
     case "dashscope":
       return EmbeddingProviderType.DASHSCOPE;
+    case "jina":
+      return EmbeddingProviderType.JINA;
   }
 }

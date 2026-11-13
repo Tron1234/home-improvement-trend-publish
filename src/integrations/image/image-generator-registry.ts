@@ -11,6 +11,7 @@ import { TextLogoGenerator } from "@src/integrations/image/providers/text-logo-g
 import { AliyunImageGenerator } from "@src/integrations/image/providers/aliyun/aliyun-image-generator.ts";
 import { AliyunPosterImageGenerator } from "@src/integrations/image/providers/aliyun/aliyun-poster-image-generator.ts";
 import { MiniMaxImageGenerator } from "@src/integrations/image/providers/minimax/minimax-image-generator.ts";
+import { ComfyUIImageGenerator } from "@src/integrations/image/providers/comfyui/comfyui-image-generator.ts";
 import { ResolvedTrendPublishConfig } from "@src/utils/config/define-config.ts";
 
 export interface ImageGeneratorAdapter
@@ -61,5 +62,24 @@ imageGeneratorRegistry.register({
     new MiniMaxImageGenerator(
       context?.config?.providers.image.minimax.apiKey,
       context?.config?.providers.image.minimax.apiHost,
+    ),
+});
+
+imageGeneratorRegistry.register({
+  id: ImageGeneratorType.COMFYUI_IMAGE,
+  kind: "image",
+  isConfigured: (config) =>
+    Boolean(
+      config.providers.image.comfyui.baseUrl &&
+        config.providers.image.comfyui.workflowPath,
+    ),
+  create: (context) =>
+    new ComfyUIImageGenerator(
+      context?.config?.providers.image.comfyui ?? {
+        baseUrl: "",
+        workflowPath: "",
+        promptNode: "",
+        promptInput: "text",
+      },
     ),
 });

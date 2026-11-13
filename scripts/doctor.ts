@@ -384,6 +384,15 @@ function getImageGeneratorCheck(
           .isConfigured(config),
         requiredPaths: ["providers.image.minimax.apiKey"],
       };
+    case "comfyui":
+      return {
+        configured: imageGeneratorRegistry.get(ImageGeneratorType.COMFYUI_IMAGE)
+          .isConfigured(config),
+        requiredPaths: [
+          "providers.image.comfyui.baseUrl",
+          "providers.image.comfyui.workflowPath",
+        ],
+      };
   }
 }
 

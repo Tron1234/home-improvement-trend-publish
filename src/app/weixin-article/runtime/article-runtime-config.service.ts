@@ -380,7 +380,7 @@ export async function resolveArticleRuntimeConfig(
   if (!isArticleImageProvider(bodyImage.provider)) {
     throw new Error(`暂不支持的图片生成能力 provider: ${bodyImage.provider}`);
   }
-  if (embedding.provider !== "dashscope") {
+  if (embedding.provider !== "dashscope" && embedding.provider !== "jina") {
     throw new Error(
       `暂不支持的 Embedding 能力 provider: ${embedding.provider}`,
     );
@@ -414,7 +414,7 @@ export async function resolveArticleRuntimeConfig(
 
   next.features.article.deduplication = {
     enabled: article.deduplication.enabled && embedding.enabled,
-    embeddingProvider: "dashscope",
+    embeddingProvider: embedding.provider === "jina" ? "jina" : "dashscope",
     vectorStore: article.deduplication.vectorStore,
   };
   next.features.article.sourceLimits = {
@@ -1072,7 +1072,7 @@ function readPublisher(
 }
 
 function isArticleImageProvider(value: string): value is ArticleImageProvider {
-  return value === "dashscope" || value === "minimax";
+  return value === "dashscope" || value === "minimax" || value === "comfyui";
 }
 
 function defaultImageModel(
@@ -1084,6 +1084,9 @@ function defaultImageModel(
       return usage === "cover" ? "qwen-image-2.0-pro" : "qwen-image-2.0";
     case "minimax":
       return "image-01";
+    case "comfyui":
+      // ComfyUI 的模型由工作流决定，不存在模型 ID。
+      return "";
   }
 }
 
@@ -1109,6 +1112,8 @@ function isCompatibleImageModel(
       return !model.startsWith("image-");
     case "minimax":
       return !model.startsWith("qwen-") && !model.startsWith("wanx-");
+    case "comfyui":
+      return false;
   }
 }
 

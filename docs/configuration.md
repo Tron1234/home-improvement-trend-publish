@@ -178,8 +178,8 @@ features: {
 | 微信公众号正式发布      | `features.article.publisher`, `providers.publish.weixin`，按需配置 `providers.publish.weixinRelay` | 本地固定 IP 可直连微信；Cloudflare 推荐 relay。relay 不保存公众号凭证，主服务透传本次账号凭证        |
 | 文章数据源              | `features.article.sources`                                                                         | URL 列表，可用抓取分组前缀                                                                           |
 | 抓取供应商              | `providers.fetch.*`                                                                                | FireCrawl、Twitter/X、Xquik、Jina、Brave、Tavily、Exa、Serper、NewsAPI、RSS；GDELT/HN/arXiv 无需 Key |
-| 封面生图                | `features.article.cover`, `providers.image.dashscope/minimax.apiKey`                               | 支持阿里云图片生成和 MiniMax，失败时使用兜底封面                                                     |
-| 正文 AI 智能配图        | `features.article.bodyImages`, `providers.image.dashscope/minimax.apiKey`                          | 按文章内容生成正文配图，失败时回退已有图片                                                           |
+| 封面生图                | `features.article.cover`, `providers.image.dashscope/minimax.apiKey`、`providers.image.comfyui`    | 支持阿里云图片生成、MiniMax 和本地 ComfyUI，失败时使用兜底封面                                     |
+| 正文 AI 智能配图        | `features.article.bodyImages`, `providers.image.dashscope/minimax.apiKey`、`providers.image.comfyui` | 按文章内容生成正文配图，失败时回退已有图片                                                           |
 | 发布前质量门禁          | `features.article.qualityGate`                                                                     | 只保护真实发布，dry-run 永远继续产出                                                                 |
 | 文章向量去重            | `features.article.deduplication`, `providers.vector.embedding.*`, `storage.vector.*`               | 本地/Docker 用 SQLite，Cloudflare 用 D1                                                              |
 | 运行看板和产物          | `storage.artifacts`, `storage.runState`                                                            | 本地写文件，Cloudflare 使用 R2/KV/D1                                                                 |

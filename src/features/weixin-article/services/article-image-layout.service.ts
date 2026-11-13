@@ -22,7 +22,10 @@ export interface ArticleImageLayoutOptions {
 
 interface AiImageGeneratorResolver {
   getGenerator(
-    type: ImageGeneratorType.ALIYUN_IMAGE | ImageGeneratorType.MINIMAX_IMAGE,
+    type:
+      | ImageGeneratorType.ALIYUN_IMAGE
+      | ImageGeneratorType.MINIMAX_IMAGE
+      | ImageGeneratorType.COMFYUI_IMAGE,
     needRefresh?: boolean,
   ): Promise<ImageGenerator<AiBodyImageRequest, string>>;
 }
@@ -41,7 +44,8 @@ interface AiImageLayoutConfig {
   imageModel?: string;
   imageGeneratorType:
   | ImageGeneratorType.ALIYUN_IMAGE
-  | ImageGeneratorType.MINIMAX_IMAGE;
+  | ImageGeneratorType.MINIMAX_IMAGE
+  | ImageGeneratorType.COMFYUI_IMAGE;
   promptProfile?: PromptProfileName;
 }
 

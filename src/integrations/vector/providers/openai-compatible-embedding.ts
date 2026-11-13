@@ -68,14 +68,14 @@ export class OpenAICompatibleEmbedding implements EmbeddingProvider {
     options?: EmbeddingOptions,
   ): Promise<EmbeddingResult> {
     const model = options?.model || this.defaultModel;
-    const dimensions = options?.dimensions || 1024;
     const encoding_format = options?.encoding_format || "float";
 
     try {
+      // 注意：不要传 dimensions 参数。部分 OpenAI 兼容接口（如硅基流动
+      // BAAI/bge-m3）不接受该参数，会直接报 400；不传时模型返回原生维度。
       const response = await this.client.embeddings.create({
         model,
         input: text,
-        dimensions,
         encoding_format,
       });
 
@@ -86,7 +86,7 @@ export class OpenAICompatibleEmbedding implements EmbeddingProvider {
       return {
         embedding: response.data[0].embedding,
         model: response.model,
-        dimensions,
+        dimensions: response.data[0].embedding.length,
       };
     } catch (error) {
       throw new Error(

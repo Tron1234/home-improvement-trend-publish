@@ -25,11 +25,77 @@ const DEFAULT_ALLOWED_CONTENT_TYPES = [
   "image/gif",
 ];
 
+// 内联图片不发起网络请求，因此不经过主机名校验。本地 ComfyUI 这类只能返回本机地址的
+// provider 会用 data URI 把图片交回来。
+const INLINE_IMAGE_PATTERN =
+  /^data:(image\/[a-z0-9.+-]+);base64,([a-z0-9+/=\r\n]+)$/i;
+
 export class SafeImageDownloader {
   constructor(private readonly options: SafeImageDownloaderOptions = {}) {}
 
   async download(url: string): Promise<SafeImageDownloadResult> {
+    const inline = this.parseInlineImage(url);
+    if (inline) return inline;
     return await this.downloadWithRedirects(url, 0);
+  }
+
+  private parseInlineImage(input: string): SafeImageDownloadResult | null {
+    const match = INLINE_IMAGE_PATTERN.exec(input.trim());
+    if (!match) return null;
+
+    const contentType = match[1].toLowerCase();
+    if (!this.isAllowedContentType(contentType)) {
+      throw new ProviderError({
+        provider: "safe-image-downloader",
+        kind: "validation",
+        message: `无效的Content-Type: ${contentType}`,
+      });
+    }
+
+    const maxBytes = this.options.maxBytes ?? DEFAULT_MAX_BYTES;
+    const base64 = match[2].replace(/[\r\n]/g, "");
+    // 先按 base64 长度估算体积，避免解码出超大 buffer 再报错。
+    if (Math.floor((base64.length * 3) / 4) > maxBytes + 3) {
+      throw new ProviderError({
+        provider: "safe-image-downloader",
+        kind: "validation",
+        message: `图片大小超过限制: > ${formatBytes(maxBytes)}`,
+      });
+    }
+
+    let bytes: Uint8Array;
+    try {
+      bytes = decodeBase64(base64);
+    } catch {
+      throw new ProviderError({
+        provider: "safe-image-downloader",
+        kind: "validation",
+        message: "内联图片 base64 解码失败",
+      });
+    }
+
+    if (bytes.byteLength === 0) {
+      throw new ProviderError({
+        provider: "safe-image-downloader",
+        kind: "validation",
+        message: "内联图片内容为空",
+      });
+    }
+    if (bytes.byteLength > maxBytes) {
+      throw new ProviderError({
+        provider: "safe-image-downloader",
+        kind: "validation",
+        message: `图片大小超过限制: ${formatBytes(bytes.byteLength)} > ${
+          formatBytes(maxBytes)
+        }`,
+      });
+    }
+
+    return {
+      url: `data:${contentType};base64`,
+      contentType,
+      bytes,
+    };
   }
 
   private async downloadWithRedirects(
@@ -301,4 +367,13 @@ async function readBodyWithLimit(
 
 function formatBytes(value: number): string {
   return `${(value / 1024 / 1024).toFixed(2)}MB`;
+}
+
+function decodeBase64(value: string): Uint8Array {
+  const binary = atob(value);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index++) {
+    bytes[index] = binary.charCodeAt(index);
+  }
+  return bytes;
 }

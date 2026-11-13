@@ -30,8 +30,8 @@ export type FetchProviderName =
   | "rss";
 
 export type ArticlePublisherProvider = "weixin" | "weixin-relay";
-export type ArticleImageProvider = "dashscope" | "minimax";
-export type ArticleEmbeddingProvider = "dashscope";
+export type ArticleImageProvider = "dashscope" | "minimax" | "comfyui";
+export type ArticleEmbeddingProvider = "dashscope" | "jina";
 export type ArticleVectorStoreProvider = "sqlite" | "d1";
 export type ArticleNotificationChannel = "bark" | "dingtalk" | "feishu";
 export type ArticleBodyImageMode = "off" | "missing" | "all";
@@ -128,6 +128,38 @@ export interface FetchProvidersConfig {
   };
 }
 
+/** 本地 ComfyUI 图片生成配置。工作流模板需用「另存为 API 格式」导出为 JSON。 */
+export interface ComfyUIImageProviderConfig {
+  /** ComfyUI 服务地址，例如 "http://127.0.0.1:8188"。 */
+  baseUrl?: string;
+  /** 工作流模板 JSON 路径，相对路径按项目根目录解析。 */
+  workflowPath?: string;
+  /** 正向提示词写入的节点 id。 */
+  promptNode?: string;
+  /** 正向提示词在该节点 inputs 中的字段名，默认 "text"。 */
+  promptInput?: string;
+  /** 负向提示词节点 id，留空则不注入。 */
+  negativeNode?: string;
+  /** 负向提示词字段名，默认 "text"。 */
+  negativeInput?: string;
+  /** 宽高写入的节点 id（通常是 EmptyLatentImage），留空则不注入。 */
+  sizeNode?: string;
+  /** 宽度字段名，默认 "width"。 */
+  widthInput?: string;
+  /** 高度字段名，默认 "height"。 */
+  heightInput?: string;
+  /** 随机种子写入的节点 id，留空则由工作流自带值决定。 */
+  seedNode?: string;
+  /** 种子字段名，默认 "seed"。 */
+  seedInput?: string;
+  /** 提交到出图完成的总超时，默认 120000。 */
+  timeoutMs?: number;
+  /** 轮询 history 的间隔，默认 1000。 */
+  pollIntervalMs?: number;
+  /** 请求 ComfyUI 时附加的 headers，用于云端实例鉴权。 */
+  headers?: Record<string, string>;
+}
+
 /** 图片生成供应商凭证。是否启用图片功能由 features.article 决定。 */
 export interface ImageProvidersConfig {
   /** 阿里云图片生成 API Key，用于封面图和正文配图生成。 */
@@ -140,6 +172,8 @@ export interface ImageProvidersConfig {
     /** MiniMax API Host，默认 https://api.minimax.io；国内站可用 https://api.minimaxi.com。 */
     apiHost?: string;
   };
+  /** 本地 ComfyUI。输出的是本机图片，需由 provider 自行转成内联图片传回。 */
+  comfyui?: ComfyUIImageProviderConfig;
 }
 
 /** 单个微信公众号账号凭证与发布偏好。 */
@@ -286,7 +320,7 @@ export interface ArticleNotificationsConfig {
 export interface ArticleCoverConfig {
   /** 是否生成封面图。生成失败时会回退到内置兜底封面。 */
   enabled?: boolean;
-  /** 封面图生成 provider。支持 "dashscope" 和 "minimax"。 */
+  /** 封面图生成 provider。支持 "dashscope"、"minimax" 和 "comfyui"。 */
   provider?: ArticleImageProvider;
   /** provider 模型 ID，例如 DashScope 的 "qwen-image-2.0-pro" 或 MiniMax 的 "image-01"。 */
   model?: string;
@@ -302,7 +336,7 @@ export interface ArticleBodyImagesConfig {
    * - "all": 每篇文章都尝试生成正文配图。
    */
   mode?: ArticleBodyImageMode;
-  /** 正文配图 provider。支持 "dashscope" 和 "minimax"。 */
+  /** 正文配图 provider。支持 "dashscope"、"minimax" 和 "comfyui"。 */
   provider?: ArticleImageProvider;
   /** provider 模型 ID，例如 DashScope 的 "qwen-image-2.0" 或 MiniMax 的 "image-01"。 */
   model?: string;
@@ -316,7 +350,7 @@ export interface ArticleBodyImagesConfig {
 export interface ArticleDeduplicationConfig {
   /** 是否计算 embedding，并过滤与历史记录相似的内容。 */
   enabled?: boolean;
-  /** 去重使用的 embedding provider。当前只支持 "dashscope"。 */
+  /** 去重使用的 embedding provider。当前支持 "dashscope" 与 "jina"。 */
   embeddingProvider?: ArticleEmbeddingProvider;
   /** 存储文章向量的后端。本地/Docker 使用 "sqlite"，Cloudflare 使用 "d1"。 */
   vectorStore?: ArticleVectorStoreProvider;
@@ -565,6 +599,22 @@ export interface ResolvedTrendPublishConfig {
         apiKey: string;
         apiHost: string;
       };
+      comfyui: {
+        baseUrl: string;
+        workflowPath: string;
+        promptNode: string;
+        promptInput: string;
+        negativeNode: string;
+        negativeInput: string;
+        sizeNode: string;
+        widthInput: string;
+        heightInput: string;
+        seedNode: string;
+        seedInput: string;
+        timeoutMs: number;
+        pollIntervalMs: number;
+        headers: Record<string, string>;
+      };
     };
     publish: {
       weixin: ResolvedWeixinPublishAccountConfig & {
@@ -786,6 +836,28 @@ export function resolveWeixinPublishAccount(
   return null;
 }
 
+function resolveComfyUIImageProviderConfig(
+  image?: ImageProvidersConfig,
+): ResolvedTrendPublishConfig["providers"]["image"]["comfyui"] {
+  const raw = image?.comfyui;
+  return {
+    baseUrl: (raw?.baseUrl ?? "").replace(/\/+$/, ""),
+    workflowPath: raw?.workflowPath ?? "",
+    promptNode: raw?.promptNode ?? "",
+    promptInput: raw?.promptInput ?? "text",
+    negativeNode: raw?.negativeNode ?? "",
+    negativeInput: raw?.negativeInput ?? "text",
+    sizeNode: raw?.sizeNode ?? "",
+    widthInput: raw?.widthInput ?? "width",
+    heightInput: raw?.heightInput ?? "height",
+    seedNode: raw?.seedNode ?? "",
+    seedInput: raw?.seedInput ?? "seed",
+    timeoutMs: normalizePositiveInteger(raw?.timeoutMs, 120_000),
+    pollIntervalMs: normalizePositiveInteger(raw?.pollIntervalMs, 1_000),
+    headers: raw?.headers ?? {},
+  };
+}
+
 export function resolveTrendPublishConfig(
   config: TrendPublishConfig,
 ): ResolvedTrendPublishConfig {
@@ -854,6 +926,7 @@ export function resolveTrendPublishConfig(
           apiHost: config.providers?.image?.minimax?.apiHost ??
             "https://api.minimax.io",
         },
+        comfyui: resolveComfyUIImageProviderConfig(config.providers?.image),
       },
       publish: {
         weixin: {
@@ -1035,6 +1108,9 @@ function defaultArticleImageModel(
       return usage === "cover" ? "qwen-image-2.0-pro" : "qwen-image-2.0";
     case "minimax":
       return "image-01";
+    case "comfyui":
+      // ComfyUI 的模型由工作流决定，不存在模型 ID。
+      return "";
   }
 }
 
@@ -1054,5 +1130,7 @@ function isCompatibleArticleImageModel(
       return !model.startsWith("image-");
     case "minimax":
       return !model.startsWith("qwen-") && !model.startsWith("wanx-");
+    case "comfyui":
+      return false;
   }
 }

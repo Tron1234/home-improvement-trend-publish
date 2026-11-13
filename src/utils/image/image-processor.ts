@@ -240,6 +240,11 @@ export class WeixinImageProcessor {
     oldUrl: string,
     newUrl: string,
   ): string {
+    // data URI 可能长达数百 KB，不能当成正则模式去编译，否则会拖死正则引擎。
+    if (/^data:/i.test(oldUrl)) {
+      return content.split(oldUrl).join(newUrl);
+    }
+
     const escapedOldUrl = this.escapeRegExp(oldUrl);
     return content
       .replace(

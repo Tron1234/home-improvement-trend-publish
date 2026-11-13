@@ -26,9 +26,14 @@ export default defineConfig({
      * 这里支持任意 OpenAI Chat Completions 兼容接口。
      */
     ai: {
-      baseUrl: "https://api.deepseek.com/v1",
-      apiKey: "",
-      model: "deepseek-chat",
+      // Kaggle 免费 GPU（llama-server）走 cloudflared 隧道；隧道地址每次会话都会变，
+      // 会话一停就作废。apiKey 是启动 llama-server 时加的 --api-key。
+      baseUrl: "https://<文本隧道地址>/v1",
+      apiKey: "<llama-server 的 api-key>",
+      model: "/kaggle/working/Qwen3.8-27B-Uncensored-IQ4_XS.gguf",
+      // baseUrl: "https://api.deepseek.com/v1",
+      // apiKey: "",
+      // model: "deepseek-chat",
       // 长上下文步骤（动态模板、质量审稿）可能需要更久，默认 300 秒。
       timeoutMs: 300000,
       // HTTP 层最大尝试次数。用于抵抗偶发 TLS/网络抖动；模型慢时仍优先提高 timeoutMs。
@@ -57,6 +62,33 @@ export default defineConfig({
       minimax: {
         apiKey: "",
         apiHost: "https://api.minimax.io",
+      },
+      /**
+       * Kaggle 上 ComfyUI 的 Flux.1-dev 出图（可选）。
+       *
+       * 启用方式：把 features.article.cover.provider 或 bodyImages.provider 写成 "comfyui"。
+       * 工作流模板必须是 ComfyUI 里「另存为 API 格式」导出的 JSON，界面格式无法提交。
+       * 节点 id 在导出的 JSON 里看：提示词节点通常是 CLIPTextEncode，宽高节点是 EmptyLatentImage。
+       *
+       * baseUrl 填当前 Kaggle 会话的图片隧道地址（每次会话都会变，会话一停就作废），
+       * 不要填 127.0.0.1:8188——Kaggle 没有公网 IP，Mac 上的项目够不到它里面的本机地址。
+       * 下面的 workflowPath / 节点号是 Flux 奶油原木模板 workflows/flux-cream-wood.json
+       * 对应的值；timeoutMs 必须大于 300 秒，Flux 一张约 197 秒。
+       */
+      comfyui: {
+        baseUrl: "https://<图片隧道地址>",
+        workflowPath: "workflows/flux-cream-wood.json",
+        promptNode: "5",
+        promptInput: "text",
+        negativeNode: "",
+        negativeInput: "text",
+        sizeNode: "7",
+        widthInput: "width",
+        heightInput: "height",
+        seedNode: "9",
+        seedInput: "seed",
+        timeoutMs: 300000,
+        pollIntervalMs: 5000,
       },
     },
 
@@ -233,13 +265,15 @@ export default defineConfig({
        * provider 可选：
        * - "dashscope": 阿里云图片生成，例如 qwen-image-2.0-pro
        * - "minimax": MiniMax 图片生成，例如 image-01
+       * - "comfyui": Kaggle 上 ComfyUI 的 Flux.1-dev 出图，模型由工作流决定
        *
        * 如果 provider 未配置或生成失败，流程会回退到内置默认封面。
        */
       cover: {
         enabled: true,
-        provider: "dashscope",
-        model: "qwen-image-2.0-pro",
+        provider: "comfyui",
+        // ComfyUI 的模型由工作流模板决定，这里留空。
+        model: "",
       },
 
       /**
@@ -252,8 +286,9 @@ export default defineConfig({
        */
       bodyImages: {
         mode: "off",
-        provider: "dashscope",
-        model: "qwen-image-2.0",
+        provider: "comfyui",
+        // ComfyUI 的模型由工作流模板决定，这里留空。
+        model: "",
         count: 1,
         size: "1024*1024",
       },

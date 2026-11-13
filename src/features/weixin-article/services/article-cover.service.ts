@@ -14,14 +14,18 @@ import type { JsonObject } from "@src/core/ports/runtime-config-store.ts";
 import { formatAccountBrandGuide } from "@src/prompts/account-brand.ts";
 
 const logger = new Logger("weixin-article-cover-service");
-const DEFAULT_COVER_GENERATION_TIMEOUT_MS = 150_000;
+// Flux 出图约 197 秒，150 秒会在第一次出图时就超时失败。
+const DEFAULT_COVER_GENERATION_TIMEOUT_MS = 300_000;
 const DEFAULT_COVER_UPLOAD_TIMEOUT_MS = 45_000;
 export const DEFAULT_COVER_MEDIA_ID =
   "SwCSRjrdGJNaWioRQUHzgF68BHFkSlb_f5xlTquvsOSA6Yy0ZRjFo0aW9eS3JJu_";
 
 export interface ArticleCoverImageGeneratorResolver {
   getGenerator(
-    type: ImageGeneratorType.ALIYUN_POSTER | ImageGeneratorType.MINIMAX_IMAGE,
+    type:
+      | ImageGeneratorType.ALIYUN_POSTER
+      | ImageGeneratorType.MINIMAX_IMAGE
+      | ImageGeneratorType.COMFYUI_IMAGE,
   ): Promise<ImageGenerator<ArticleCoverImageRequest, string>>;
 }
 
@@ -59,7 +63,8 @@ export class WeixinArticleCoverService {
     private readonly imageModel?: string,
     private readonly imageGeneratorType:
       | ImageGeneratorType.ALIYUN_POSTER
-      | ImageGeneratorType.MINIMAX_IMAGE = ImageGeneratorType.ALIYUN_POSTER,
+      | ImageGeneratorType.MINIMAX_IMAGE
+      | ImageGeneratorType.COMFYUI_IMAGE = ImageGeneratorType.ALIYUN_POSTER,
     private readonly accountBrand?: JsonObject,
     timeoutOptions: ArticleCoverTimeoutOptions = {},
     private readonly defaultCoverMediaId = DEFAULT_COVER_MEDIA_ID,

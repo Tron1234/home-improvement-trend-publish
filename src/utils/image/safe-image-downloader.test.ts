@@ -101,3 +101,48 @@ Deno.test("SafeImageDownloader follows safe redirects", async () => {
   ]);
   assertEquals(result.bytes.byteLength, 2);
 });
+
+Deno.test("SafeImageDownloader decodes inline data URI without network", async () => {
+  let called = false;
+  const downloader = new SafeImageDownloader({
+    fetchImpl: (() => {
+      called = true;
+      return Promise.resolve(new Response());
+    }) as typeof fetch,
+  });
+
+  const result = await downloader.download("data:image/png;base64,AQIDBA==");
+  assertEquals(called, false);
+  assertEquals(result.contentType, "image/png");
+  assertEquals([...result.bytes], [1, 2, 3, 4]);
+});
+
+Deno.test("SafeImageDownloader rejects inline image over max bytes", async () => {
+  const downloader = new SafeImageDownloader({ maxBytes: 2 });
+
+  const error = await assertRejects(
+    () => downloader.download("data:image/png;base64,AQIDBA=="),
+    ProviderError,
+  );
+  assertEquals(error.kind, "validation");
+});
+
+Deno.test("SafeImageDownloader rejects inline content type outside allowlist", async () => {
+  const downloader = new SafeImageDownloader();
+
+  const error = await assertRejects(
+    () => downloader.download("data:image/svg+xml;base64,PHN2Zz4="),
+    ProviderError,
+  );
+  assertEquals(error.kind, "validation");
+});
+
+Deno.test("SafeImageDownloader rejects malformed inline base64", async () => {
+  const downloader = new SafeImageDownloader();
+
+  const error = await assertRejects(
+    () => downloader.download("data:image/png;base64,A"),
+    ProviderError,
+  );
+  assertEquals(error.kind, "validation");
+});

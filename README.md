@@ -237,7 +237,7 @@ features: {
 | 选择提示词风格 | `features.article.renderer.promptProfile` | 默认 `interior`；也支持 `technology`、`business`、`product`、`developer`、`research`、`general` |
 | 配置数据源     | `features.article.sources`                | 直接写 URL，也可以用 `group:url` 指定抓取分组                                |
 | 配置抓取策略   | `fetchGroups`                             | 分组内 provider 按顺序 fallback                                              |
-| 开启封面生图   | `features.article.cover`                  | 支持 `dashscope` / `minimax`，需要对应 `providers.image.*.apiKey`            |
+| 开启封面生图   | `features.article.cover`                  | 支持 `dashscope` / `minimax` / `comfyui`，需要对应 `providers.image.*.apiKey`            |
 | 开启正文配图   | `features.article.bodyImages`             | 失败时回退已有原文图片布局                                                   |
 | 开启向量去重   | `features.article.deduplication`          | 需要 embedding provider；本地/Docker 用 SQLite，Cloudflare 用 D1             |
 | 开启通知       | `features.article.notifications.channels` | 支持 Bark、钉钉、飞书                                                        |

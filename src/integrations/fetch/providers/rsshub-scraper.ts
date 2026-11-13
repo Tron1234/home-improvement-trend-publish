@@ -728,6 +728,26 @@ request.clearCache = function () {
   cache.clear();
 };
 
+/**
+ * 解码标题里的 HTML 实体。
+ *
+ * RSS 源标题常带数字实体（如 &#124; 是 |，&#8217; 是 '），不解码会原样
+ * 显示在渲染文章里。先解数字实体、再解命名实体，&amp; 放最后，避免
+ * 双重编码（如 &amp;#124;）被多解一层。
+ */
+function decodeHtmlEntities(value: string): string {
+  return value
+    .replace(/&#x([0-9a-fA-F]+);/g, (_match, code: string) =>
+      String.fromCodePoint(Number.parseInt(code, 16)))
+    .replace(/&#(\d+);/g, (_match, code: string) =>
+      String.fromCodePoint(Number(code)))
+    .replaceAll("&quot;", '"')
+    .replaceAll("&apos;", "'")
+    .replaceAll("&lt;", "<")
+    .replaceAll("&gt;", ">")
+    .replaceAll("&amp;", "&");
+}
+
 export class RsshubScraper implements ContentScraper {
   async scrape(
     sourceId: string,
@@ -738,7 +758,9 @@ export class RsshubScraper implements ContentScraper {
     const items = this.extractItems(feed).slice(0, options?.limit);
 
     return items.map((item, index) => {
-      const title = String(item.title ?? item.name ?? `RSS Item ${index + 1}`);
+      const title = decodeHtmlEntities(
+        String(item.title ?? item.name ?? `RSS Item ${index + 1}`),
+      );
       const link = String(item.link ?? item.url ?? item.id ?? sourceId);
       const content = String(
         item.content ?? item.description ?? item.summary ?? title,

@@ -8,12 +8,14 @@ import { TextLogoGenerator } from "@src/integrations/image/providers/text-logo-g
 import { AliyunImageGenerator } from "@src/integrations/image/providers/aliyun/aliyun-image-generator.ts";
 import { AliyunPosterImageGenerator } from "@src/integrations/image/providers/aliyun/aliyun-poster-image-generator.ts";
 import { MiniMaxImageGenerator } from "@src/integrations/image/providers/minimax/minimax-image-generator.ts";
+import { ComfyUIImageGenerator } from "@src/integrations/image/providers/comfyui/comfyui-image-generator.ts";
 
 export interface ImageGeneratorTypeMap {
   [ImageGeneratorType.TEXT_LOGO]: TextLogoGenerator;
   [ImageGeneratorType.ALIYUN_IMAGE]: AliyunImageGenerator;
   [ImageGeneratorType.ALIYUN_POSTER]: AliyunPosterImageGenerator;
   [ImageGeneratorType.MINIMAX_IMAGE]: MiniMaxImageGenerator;
+  [ImageGeneratorType.COMFYUI_IMAGE]: ComfyUIImageGenerator;
 }
 
 /**
