@@ -151,6 +151,30 @@ export class HttpClient {
     }
   }
 
+  // 2026-11-25 流式请求：只等响应头到达并校验状态码，响应体由调用方逐块读。
+  // 用于 LLM 流式生成：数据持续流动，Cloudflare 隧道不会因长时间无响应
+  // 掐断连接（非流式长生成会报 HTTP 524）。重试语义与 request 一致
+  // （只对建连/状态码失败重试；正文读取阶段的错误由调用方处理）。
+  public async requestStream(
+    url: string,
+    options: RequestOptions = {},
+  ): Promise<Response> {
+    try {
+      return await this.retryFetch(url, options);
+    } catch (error) {
+      if (error instanceof HttpError) {
+        throw error;
+      }
+      throw new HttpError(
+        `请求处理失败: ${(error as Error).message}`,
+        undefined,
+        undefined,
+        url,
+        options.method || "GET",
+      );
+    }
+  }
+
   public async healthCheck(url: string): Promise<boolean> {
     try {
       await this.fetchWithTimeout(url, {

@@ -301,7 +301,7 @@ export class WeixinArticleContentScrapeService {
       maxAgeDays: normalizeLimit(
         this.sourceLimits.maxAgeDays,
         DEFAULT_SOURCE_LIMITS.maxAgeDays,
-        365,
+        3650,
       ),
       maxItemsPerSource: normalizeLimit(
         this.sourceLimits.maxItemsPerSource,

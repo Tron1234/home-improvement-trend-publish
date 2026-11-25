@@ -31,6 +31,7 @@ export function TriggerRunDialog(
   const [mode, setMode] = useState<"single" | "matrix">("single");
   const [dryRun, setDryRun] = useState(true);
   const [maxArticles, setMaxArticles] = useState("");
+  const [articlesPerRun, setArticlesPerRun] = useState("");
   const [sourceType, setSourceType] = useState("all");
   const [profileId, setProfileId] = useState("");
   const [accountId, setAccountId] = useState("");
@@ -89,6 +90,7 @@ export function TriggerRunDialog(
                 accountId: accountId || undefined,
                 dryRun,
                 forcePublish: !dryRun,
+                articlesPerRun: Number(articlesPerRun) || undefined,
               });
             }
             onClose();
@@ -254,6 +256,20 @@ export function TriggerRunDialog(
                 value={maxArticles}
                 onChange={(event) => setMaxArticles(event.currentTarget.value)}
               />
+            </label>
+            <label className="space-y-1">
+              <span className="tp-muted text-xs font-medium">生成篇数</span>
+              <Select
+                value={articlesPerRun}
+                onChange={(event) => setArticlesPerRun(event.currentTarget.value)}
+              >
+                <option value="">使用方案默认</option>
+                <option value="1">1 篇</option>
+                <option value="2">2 篇</option>
+                <option value="3">3 篇</option>
+                <option value="4">4 篇</option>
+                <option value="5">5 篇</option>
+              </Select>
             </label>
             <label className="space-y-1">
               <span className="tp-muted text-xs font-medium">数据源</span>

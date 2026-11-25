@@ -66,6 +66,18 @@ export function getEditorialDecisionUserPrompt(
   accountBrand?: JsonObject,
 ): string {
   const brandGuide = formatAccountBrandGuide(accountBrand);
+  // 2026-11-25 本地模型上下文只有 24576 token：决策只需要已被主题收录的
+  // 文章材料，未被任何主题收录的文章不进提示词。原先 68 篇全文摘录合计
+  // 3 万+ token，必然超上下文被服务器拒绝（HTTP 400）。
+  const clusteredIds = new Set(
+    topics.clusters.flatMap((cluster) => cluster.articleIds),
+  );
+  const clusteredContents = contents.filter((content) =>
+    clusteredIds.has(content.id)
+  );
+  const decisionContents = clusteredContents.length
+    ? clusteredContents
+    : contents;
   return `请根据今日候选主题、文章材料和编辑记忆，做一次发布前编辑决策。
 
 决策要求：
@@ -83,7 +95,7 @@ ${brandGuide}
 ${JSON.stringify(compactTopics(topics), null, 2)}
 
 候选文章：
-${JSON.stringify(compactArticles(contents), null, 2)}
+${JSON.stringify(compactArticles(decisionContents), null, 2)}
 
 编辑记忆：
 ${JSON.stringify(compactMemory(memory), null, 2)}`;
@@ -122,7 +134,7 @@ function compactArticles(contents: ScrapedContent[]) {
     url: content.url,
     publishDate: content.publishDate,
     keywords: readKeywords(content.metadata),
-    excerpt: content.content.slice(0, 700),
+    excerpt: excerptPlainText(content.content, 200),
   }));
 }
 
@@ -183,4 +195,21 @@ function readKeywords(metadata: Record<string, unknown>): string[] {
       8,
     )
     : [];
+}
+
+// 2026-11-25 与 editorial-topic.prompt.ts 同理：摘录先去 HTML 标签再截断，
+// 避免标签和实体占满本地模型的上下文预算。
+function excerptPlainText(html: string, maxChars: number): string {
+  const text = html
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&middot;/g, "·")
+    .replace(/\s+/g, " ")
+    .trim();
+  return text.slice(0, maxChars);
 }

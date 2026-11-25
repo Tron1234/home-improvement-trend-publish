@@ -17,8 +17,8 @@ const logger = new Logger("weixin-article-cover-service");
 // Flux 出图约 197 秒，150 秒会在第一次出图时就超时失败。
 const DEFAULT_COVER_GENERATION_TIMEOUT_MS = 300_000;
 const DEFAULT_COVER_UPLOAD_TIMEOUT_MS = 45_000;
-export const DEFAULT_COVER_MEDIA_ID =
-  "SwCSRjrdGJNaWioRQUHzgF68BHFkSlb_f5xlTquvsOSA6Yy0ZRjFo0aW9eS3JJu_";
+// 不再内置默认封面 media_id：微信临时素材 3 天即过期，写死在代码里必然失效。
+// 确需兜底时，由调用方显式传入一个永久素材的 media_id（defaultCoverMediaId）。
 
 export interface ArticleCoverImageGeneratorResolver {
   getGenerator(
@@ -67,7 +67,7 @@ export class WeixinArticleCoverService {
       | ImageGeneratorType.COMFYUI_IMAGE = ImageGeneratorType.ALIYUN_POSTER,
     private readonly accountBrand?: JsonObject,
     timeoutOptions: ArticleCoverTimeoutOptions = {},
-    private readonly defaultCoverMediaId = DEFAULT_COVER_MEDIA_ID,
+    private readonly defaultCoverMediaId = "",
   ) {
     this.timeouts = {
       generationMs: normalizeTimeoutMs(
@@ -90,6 +90,12 @@ export class WeixinArticleCoverService {
       return await this.generateAndUploadCover(title);
     } catch (error) {
       const redacted = redactError(error);
+      if (!this.defaultCoverMediaId) {
+        logger.warn(
+          `[封面生成] 动态封面生成失败，且未配置可用的默认封面素材，中止本次发布: ${redacted.message}`,
+        );
+        throw new Error(`封面生成失败: ${redacted.message}`);
+      }
       logger.warn(
         `[封面生成] 动态封面生成失败，使用默认封面继续发布: ${redacted.message}`,
       );

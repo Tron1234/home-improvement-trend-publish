@@ -622,6 +622,7 @@ export interface TriggerRunPayload {
   forcePublish?: boolean;
   sourceType?: string;
   maxArticles?: number;
+  articlesPerRun?: number;
 }
 
 export interface TriggerMatrixRunPayload {

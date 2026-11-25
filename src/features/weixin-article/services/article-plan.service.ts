@@ -87,7 +87,9 @@ export class WeixinArticlePlanService {
         messages,
         chatOptions: {
           temperature: 0.35,
-          max_tokens: 3600,
+          // 2026-11-20：上下文 4096 时 3600 输出留给输入的只剩约 500 token，
+          // 必报 400。降到 2000，给输入留出空间；配合提示词只取前 10 篇。
+          max_tokens: 2000,
           response_format: { type: "json_object" },
         },
         maxAttempts: 3,
@@ -166,10 +168,16 @@ export function normalizeArticlePlan(
     sourceArticleIds: [...sourceArticleIds],
   };
 
-  return enforceEvidenceDepthGate(
-    groundArticlePlanToSources(plan, contents),
-    contents,
-    evidencePack,
+  const leadCluster = decision?.leadTopicId
+    ? topicReport.clusters.find((cluster) => cluster.id === decision.leadTopicId)
+    : undefined;
+  return enforceSingleSourcePlan(
+    enforceEvidenceDepthGate(
+      groundArticlePlanToSources(plan, contents),
+      contents,
+      evidencePack,
+    ),
+    leadCluster?.primaryArticleId ?? leadCluster?.articleIds[0],
   );
 }
 
@@ -189,7 +197,7 @@ function createFallbackArticlePlan(
       Number(leadTopicIds.includes(right.topicId)) -
       Number(leadTopicIds.includes(left.topicId))
     )
-    .slice(0, 4);
+    .slice(0, 1);
   const clustersById = new Map(
     topicReport.clusters.map((cluster) => [cluster.id, cluster]),
   );
@@ -214,7 +222,7 @@ function createFallbackArticlePlan(
   });
   const sections = fallbackSections.length
     ? fallbackSections
-    : contents.slice(0, 4).map((content, index) => ({
+    : contents.slice(0, 1).map((content, index) => ({
       id: `section-${index + 1}`,
       title: content.title || `章节 ${index + 1}`,
       intent: "保留为基础信息",
@@ -250,11 +258,6 @@ function createFallbackArticlePlan(
           ? `使用最高优先级主题，并参考账号标题偏好：${titleStyle}`
           : "使用最高优先级主题作为标题方向。",
       },
-      {
-        title: "今天值得关注的几个变化",
-        angle: "适合多主题速览",
-        reason: "当主题分散时，保持标题稳健。",
-      },
     ],
     coverDirection: {
       visualBrief: `围绕“${firstTitle}”生成克制、清晰的信息图式封面。`,
@@ -277,11 +280,43 @@ function createFallbackArticlePlan(
     ],
   };
 
-  return enforceEvidenceDepthGate(
-    groundArticlePlanToSources(plan, contents),
-    contents,
-    evidencePack,
+  return enforceSingleSourcePlan(
+    enforceEvidenceDepthGate(
+      groundArticlePlanToSources(plan, contents),
+      contents,
+      evidencePack,
+    ),
   );
+}
+
+// 2026-11-24 用户要求：一篇文章只写一篇源文的内容，不把多篇拼成合集。
+// 主线优先用编辑决策的主线文章，其次用第一节引用的文章；
+// 只保留引用了主线的章节，其余章节整节丢弃。其他文章仍可作为证据出现在 keyPoints 里。
+function enforceSingleSourcePlan(
+  plan: ArticlePlan,
+  preferredMainlineId?: string,
+): ArticlePlan {
+  if (plan.sections.length <= 1) return plan;
+  const candidates = [
+    preferredMainlineId,
+    plan.sections[0]?.articleIds[0],
+  ].filter((id): id is string => Boolean(id));
+  for (const mainlineId of [...new Set(candidates)]) {
+    const kept = plan.sections.filter((section) =>
+      section.articleIds.includes(mainlineId)
+    );
+    if (!kept.length) continue;
+    if (kept.length === plan.sections.length) return plan;
+    return {
+      ...plan,
+      format: plan.format === "daily-brief" ? "deep-analysis" : plan.format,
+      sections: kept,
+      sourceArticleIds: [
+        ...new Set(kept.flatMap((section) => section.articleIds)),
+      ],
+    };
+  }
+  return plan;
 }
 
 function enforceEvidenceDepthGate(
@@ -291,7 +326,7 @@ function enforceEvidenceDepthGate(
 ): ArticlePlan {
   const evidenceSupport = evaluateEvidenceSupport(plan, evidencePack);
   if (!shouldDowngradeForEvidenceGap(plan, evidenceSupport)) return plan;
-  const sections = contents.slice(0, 3).map((content, index) => ({
+  const sections = contents.slice(0, 1).map((content, index) => ({
     id: `section-${index + 1}`,
     title: content.title || `已确认动态 ${index + 1}`,
     intent: "基于已抓取来源做保守说明，不扩展为深度判断。",
@@ -684,11 +719,21 @@ function normalizeGroundingText(value: string): string {
 
 function truncateSourceText(value: string, maxLength: number): string {
   const normalized = value.replace(/<next_paragraph\s*\/>/g, " ")
+    .replace(/<[^>]+>/g, " ")
     .replace(/\s+/g, " ")
     .trim();
-  return normalized.length > maxLength
-    ? `${normalized.slice(0, maxLength)}...`
-    : normalized;
+  if (normalized.length <= maxLength) return normalized;
+  // 按句界截断，避免半句话加省略号显得内容不全。
+  const sliced = normalized.slice(0, maxLength);
+  const boundary = Math.max(
+    sliced.lastIndexOf("。"),
+    sliced.lastIndexOf("！"),
+    sliced.lastIndexOf("？"),
+    sliced.lastIndexOf("；"),
+  );
+  return boundary > maxLength * 0.6
+    ? sliced.slice(0, boundary + 1)
+    : `${sliced}...`;
 }
 
 const genericNamedPhrases = new Set([

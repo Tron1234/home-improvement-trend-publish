@@ -27,6 +27,7 @@ export const DEFAULT_EMBEDDING_CAPABILITY_ID = "cap-embedding-default";
 
 export interface ArticleFeatureProfileConfig {
   count: number;
+  articlesPerRun: number;
   dryRun: boolean;
   renderer: {
     template: ArticleTemplateType;

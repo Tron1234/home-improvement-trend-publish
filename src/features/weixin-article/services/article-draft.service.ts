@@ -139,13 +139,27 @@ function containsInternalDraftLabel(content: string): boolean {
 }
 
 function sourceTextToParagraphs(sourceText: string): string {
-  return sourceText
+  // 「编辑摘要」是给模型的内部辅助材料，不进读者正文，只取原文部分。
+  const mainText = sourceText.split(/\n{2,}编辑摘要/)[0] ?? sourceText;
+  return mainText
     .split(/\n{2,}|<next_paragraph\s*\/>/)
     .map((part) => part.replace(/\s+/g, " ").trim())
     .filter(Boolean)
     .slice(0, 3)
-    .map((part) => part.length > 260 ? `${part.slice(0, 260)}...` : part)
+    .map((part) => truncateAtSentenceBoundary(part, 400))
     .join("<next_paragraph />");
+}
+
+function truncateAtSentenceBoundary(text: string, maxLength: number): string {
+  if (text.length <= maxLength) return text;
+  const sliced = text.slice(0, maxLength);
+  const boundary = Math.max(
+    sliced.lastIndexOf("。"),
+    sliced.lastIndexOf("！"),
+    sliced.lastIndexOf("？"),
+    sliced.lastIndexOf("；"),
+  );
+  return boundary > maxLength * 0.5 ? sliced.slice(0, boundary + 1) : sliced;
 }
 
 function stripInternalDraftLabels(content: string): string {
@@ -176,6 +190,7 @@ function getDraftSystemPrompt(promptProfile?: PromptProfileName): string {
     "如果编辑计划里的措辞与来源要点冲突，必须以来源为准，并主动把章节标题和正文改成更保守的表述。",
     "如果某个信息没有来源支持，要写成“官方暂未披露”“还需要看后续文档确认”，不要编造 API、价格、参数、发布日期。",
     "每个章节输出 2-4 段自然中文正文，段落之间用 <next_paragraph /> 分隔。",
+    "全文总字数不少于 800 字（中文按字符计）；每个章节 2-4 段，每段不少于 120 字；内容不足时从来源要点中展开适用场景、尺寸、材料、工序和注意事项，不要编造事实，也不要用空话凑字数。",
     "不要输出编辑意图句，比如“本段要说明”“需要回答”。",
     "不要输出清单式占位符；如果需要清单，每一点都要有判断或解释。",
     promptProfile ? `当前提示词风格：${promptProfile}` : "",
@@ -191,7 +206,7 @@ function getDraftUserPrompt(
       articles: [{
         id: "必须等于输入 section id",
         title: "可优化，但必须贴合章节",
-        content: "2-4 段读者可读正文，用 <next_paragraph /> 分隔",
+        content: "2-4 段读者可读正文，用 <next_paragraph /> 分隔，全文不少于 800 字",
       }],
     },
     articlePlan: {

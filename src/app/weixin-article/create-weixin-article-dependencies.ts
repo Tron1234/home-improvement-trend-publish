@@ -221,6 +221,7 @@ export async function createWeixinArticleDependencies(
     },
     config: {
       dryRun: config.features.article.dryRun,
+      articlesPerRun: config.features.article.articlesPerRun,
       profileId: options.profileId,
       accountId: effectiveAccountId,
       accountBrand,

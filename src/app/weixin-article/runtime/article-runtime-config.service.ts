@@ -359,6 +359,7 @@ export async function resolveArticleRuntimeConfig(
     .sort((a, b) => a.position - b.position)
     .map((source) => source.raw);
   next.features.article.count = article.count;
+  next.features.article.articlesPerRun = article.articlesPerRun;
   next.features.article.dryRun = article.dryRun;
   next.features.article.renderer = {
     template: article.renderer.template,
@@ -572,6 +573,7 @@ export function defaultArticleProfileConfig(
   const article = baseConfig.features.article;
   return {
     count: article.count,
+    articlesPerRun: article.articlesPerRun,
     dryRun: article.dryRun,
     renderer: {
       template: article.renderer.template,
@@ -638,6 +640,12 @@ export function readArticleConfig(
   const notifications = objectValue(value.notifications);
   return {
     count: numberValue(value.count) ?? fallback.count,
+    articlesPerRun: normalizeInteger(
+      value.articlesPerRun,
+      fallback.articlesPerRun,
+      1,
+      5,
+    ),
     dryRun: booleanValue(value.dryRun) ?? fallback.dryRun,
     renderer: {
       template: readTemplate(renderer.template, fallback.renderer.template),
@@ -688,7 +696,7 @@ export function readArticleConfig(
         sourceLimits.maxAgeDays,
         fallback.sourceLimits.maxAgeDays,
         1,
-        365,
+        3650,
       ),
       maxItemsPerSource: normalizeInteger(
         sourceLimits.maxItemsPerSource,
@@ -770,6 +778,7 @@ function articleConfigToResolvedFallback(
       accountId: config.publisher.accountId,
     },
     count: config.count,
+    articlesPerRun: config.articlesPerRun,
     dryRun: config.dryRun,
     notifications: { channels: [] },
     cover: {

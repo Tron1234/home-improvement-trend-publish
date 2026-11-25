@@ -133,10 +133,23 @@ function collectKeywords(contents: ScrapedContent[]): string[] {
 }
 
 function truncateText(text: string, maxLength: number): string {
-  const normalized = text.replace(/<next_paragraph \/>/g, " ").trim();
-  return normalized.length > maxLength
-    ? `${normalized.slice(0, maxLength)}...`
-    : normalized;
+  // 先剥成纯文本再按句界截断，避免把 HTML 标签、图片链接从中间切断。
+  const normalized = text
+    .replace(/<next_paragraph \/>/g, "\n")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/[ \t]+/g, " ")
+    .trim();
+  if (normalized.length <= maxLength) return normalized;
+  const sliced = normalized.slice(0, maxLength);
+  const boundary = Math.max(
+    sliced.lastIndexOf("。"),
+    sliced.lastIndexOf("！"),
+    sliced.lastIndexOf("？"),
+    sliced.lastIndexOf("\n"),
+  );
+  return boundary > maxLength * 0.6
+    ? sliced.slice(0, boundary + 1)
+    : `${sliced}...`;
 }
 
 function sourceExcerptForGrounding(content: ScrapedContent): string {
@@ -147,9 +160,19 @@ function sourceExcerptForGrounding(content: ScrapedContent): string {
       "string"
     ? content.metadata.originalContentExcerpt
     : content.content;
-  const processed = `${content.title}\n${truncateText(content.content, 800)}`;
-  const original = `${originalTitle}\n${truncateText(originalContent, 1200)}`;
-  return original === processed
-    ? original
-    : `${original}\n\n编辑摘要（仅作辅助，不作为额外事实）：\n${processed}`;
+  const processedBody = truncateText(content.content, 800);
+  const originalBody = truncateText(originalContent, 1200);
+  const processed = `${content.title}\n${processedBody}`;
+  const original = `${originalTitle}\n${originalBody}`;
+  if (original === processed) return original;
+  // 处理后正文与原文摘录是同一段文本时（只是截断长度不同），再拼一次
+  // 「编辑摘要」会让同一段在正文里出现两遍；内容重合时只保留原文。
+  const compact = (value: string) => value.replace(/\s+/g, "");
+  if (
+    compact(originalBody).includes(compact(processedBody)) ||
+    compact(processedBody).includes(compact(originalBody))
+  ) {
+    return original;
+  }
+  return `${original}\n\n编辑摘要（仅作辅助，不作为额外事实）：\n${processed}`;
 }

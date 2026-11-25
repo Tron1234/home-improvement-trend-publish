@@ -18,6 +18,7 @@ import type { ArticleSourceFilter } from "@src/features/weixin-article/services/
 export interface WeixinArticleWorkflowInput {
   sourceType?: ArticleSourceFilter;
   maxArticles?: number;
+  articlesPerRun?: number;
   forcePublish?: boolean;
   dryRun?: boolean;
   dryRunOutputDir?: string;

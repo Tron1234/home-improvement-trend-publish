@@ -395,6 +395,8 @@ export interface ArticleFeatureConfig {
   publisher?: ArticlePublisherConfig;
   /** 排序和处理后保留的文章数量，默认 10。 */
   count?: number;
+  /** 一次运行生成的文章篇数，1-5，默认 1。每篇只写一篇源文。 */
+  articlesPerRun?: number;
   /** 为 true 时只输出本地 HTML，跳过微信上传和发布。默认 true。 */
   dryRun?: boolean;
   /** 工作流通知渠道。 */
@@ -653,6 +655,7 @@ export interface ResolvedTrendPublishConfig {
         accountId: string;
       };
       count: number;
+      articlesPerRun: number;
       dryRun: boolean;
       notifications: {
         channels: ArticleNotificationChannel[];
@@ -974,6 +977,10 @@ export function resolveTrendPublishConfig(
           accountId: articlePublisher.accountId ?? "",
         },
         count: article.count ?? 10,
+        articlesPerRun: Math.min(
+          5,
+          Math.max(1, Math.floor(article.articlesPerRun ?? 1)),
+        ),
         dryRun: article.dryRun ?? true,
         notifications: {
           channels: article.notifications?.channels ?? [],

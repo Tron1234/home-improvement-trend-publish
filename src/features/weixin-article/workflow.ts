@@ -45,6 +45,7 @@ interface WeixinWorkflowEnv {
 interface WeixinWorkflowParams {
   sourceType?: ArticleSourceFilter;
   maxArticles?: number;
+  articlesPerRun?: number;
   forcePublish?: boolean;
   dryRun?: boolean;
   dryRunOutputDir?: string;
@@ -58,6 +59,7 @@ interface WeixinWorkflowParams {
 
 export interface WeixinArticleWorkflowConfig {
   dryRun: boolean;
+  articlesPerRun: number;
   profileId?: string;
   accountId?: string;
   accountBrand?: JsonObject;
@@ -220,9 +222,25 @@ export class WeixinArticleWorkflow {
         async () => {
           const allContents = await artifactStore
             .getJson<ScrapedContent[]>(allContentsRef);
-          const result = await this.dependencies.dedupService.deduplicate(
-            allContents,
-          );
+          // DryRun 只做测试、不发布，跳过去重：测试不再消耗内容池，
+          // 也不用每次手动清库；正式发布（dryRun=false）仍正常去重，
+          // 防止同一篇文章重复发到公众号。
+          if (dryRun) {
+            logger.info("[DryRun] 跳过内容去重，全部内容直接进入后续步骤");
+          }
+          let result = dryRun
+            ? allContents
+            : await this.dependencies.dedupService.deduplicate(
+              allContents,
+            );
+          // 去重把全部内容滤掉时不直接失败：建草稿只是预览，不是正式群发，
+          // 用户需要看到文章才能决定用不用；记一条警告，让用户知道这批是重复内容。
+          if (result.length === 0 && allContents.length > 0) {
+            logger.warn(
+              `[Dedup] 去重后内容为空（共 ${allContents.length} 篇均判重复），回退为使用全部抓取内容继续建草稿；如需换新内容，请新增来源或清理 article_vectors`,
+            );
+            result = allContents;
+          }
           const ref = await artifactStore.putJson(
             artifactStore.createRunKey(runId, "03-unique-contents", "json"),
             result,
@@ -402,529 +420,80 @@ export class WeixinArticleWorkflow {
         [rankedContentsRef, uniqueContentsRef, editorialDecisionRef],
       );
 
-      const evidencePackRef = await this.runTrackedStep(
-        step,
-        runId,
-        "research-evidence",
-        {
-          retries: { limit: 1, delay: "2 second", backoff: "linear" },
-          timeout: "10 minutes",
-        },
-        async () => {
-          const processedContents = await artifactStore
-            .getJson<ScrapedContent[]>(processedContentsRef);
-          const result = await this.dependencies.researchService
-            .createEvidencePack({
-              topicReport,
-              editorialDecision,
-              contents: processedContents,
-            });
-          const ref = await artifactStore.putJson(
-            artifactStore.createRunKey(runId, "08-evidence-pack", "json"),
-            result,
-            { label: "补充证据包", contentType: "application/json" },
-          );
-          return { result: ref, artifacts: [ref] };
-        },
-        [topicReportRef, editorialDecisionRef, processedContentsRef],
+      // 2026-11-24：一轮可生成多篇（articlesPerRun，1-5，触发弹窗可临时指定）。
+      // 每篇锁定一个不同的主线主题，独立走证据→计划→起草→封面→审稿→发布；
+      // 单篇失败只记入失败清单，不拖垮整轮；全部失败时整轮仍按失败处理。
+      const processedContents = await artifactStore
+        .getJson<ScrapedContent[]>(processedContentsRef);
+      const articleTargets = selectArticleTargets(
+        topicReport,
+        editorialDecision,
+        processedContents,
+        resolveArticlesPerRun(
+          event.payload.articlesPerRun,
+          this.dependencies.config.articlesPerRun,
+        ),
       );
-      const evidencePack = await artifactStore.getJson<EvidencePack>(
-        evidencePackRef,
-      );
+      const articleResults: ArticleRunResult[] = [];
+      const articleFailures: Array<{ topicTitle: string; error: string }> = [];
 
-      const planInputContentsRef = await this.runTrackedStep(
-        step,
-        runId,
-        "align-plan-contents",
-        async () => {
-          const processedContents = await artifactStore
-            .getJson<ScrapedContent[]>(processedContentsRef);
-          const result = alignArticleContentsForPlan({
-            processedContents,
-            evidencePack,
-            editorialDecision,
+      for (const [index, target] of articleTargets.entries()) {
+        const articleDecision: EditorialDecision = index === 0
+          ? editorialDecision
+          : {
+            ...editorialDecision,
+            leadTopicId: target.topicId,
+            leadTopicTitle: target.topicTitle,
+          };
+        try {
+          const result = await this.produceArticle({
+            step,
+            runId,
+            dryRun,
+            event,
+            suffix: index === 0 ? "" : `-${index + 1}`,
+            topicReport,
+            editorialDecision: articleDecision,
+            topicReportRef,
+            editorialDecisionRef,
+            processedContentsRef,
           });
-          const ref = await artifactStore.putJson(
-            artifactStore.createRunKey(
-              runId,
-              "08-plan-input-contents",
-              "json",
-            ),
-            result,
-            { label: "计划输入内容", contentType: "application/json" },
+          articleResults.push(result);
+        } catch (error) {
+          const message = error instanceof Error
+            ? error.message
+            : String(error);
+          logger.error(
+            `[工作流] 第 ${index + 1} 篇《${target.topicTitle}》生成失败: ${message}`,
           );
-          return { result: ref, artifacts: [ref] };
-        },
-        [processedContentsRef, evidencePackRef, editorialDecisionRef],
-      );
-
-      const articlePlanRef = await this.runTrackedStep(
-        step,
-        runId,
-        "plan-article",
-        {
-          retries: { limit: 1, delay: "2 second", backoff: "linear" },
-          timeout: "8 minutes",
-        },
-        async () => {
-          const planInputContents = await artifactStore
-            .getJson<ScrapedContent[]>(planInputContentsRef);
-          const result = await this.dependencies.articlePlanService
-            .createArticlePlan(
-              topicReport,
-              planInputContents,
-              editorialDecision,
-              evidencePack,
-            );
-          const ref = await artifactStore.putJson(
-            artifactStore.createRunKey(runId, "08-article-plan", "json"),
-            result,
-            { label: "文章计划", contentType: "application/json" },
-          );
-          return { result: ref, artifacts: [ref] };
-        },
-        [
-          topicReportRef,
-          planInputContentsRef,
-          editorialDecisionRef,
-          evidencePackRef,
-        ],
-      );
-      const articlePlan = await artifactStore.getJson<ArticlePlan>(
-        articlePlanRef,
-      );
-
-      const templateDataRef = await this.runTrackedStep(
-        step,
-        runId,
-        "prepare-template-data",
-        async () => {
-          const planInputContents = await artifactStore
-            .getJson<ScrapedContent[]>(planInputContentsRef);
-          const result = this.dependencies.renderService.toTemplateData(
-            planInputContents,
-            articlePlan,
-          );
-          const ref = await artifactStore.putJson(
-            artifactStore.createRunKey(runId, "09-template-data", "json"),
-            result,
-            { label: "模板数据", contentType: "application/json" },
-          );
-          return { result: ref, artifacts: [ref] };
-        },
-        [planInputContentsRef],
-      );
-
-      const draftedTemplateDataRef = await this.runTrackedStep(
-        step,
-        runId,
-        "draft-article-content",
-        {
-          retries: { limit: 1, delay: "2 second", backoff: "linear" },
-          timeout: "10 minutes",
-        },
-        async () => {
-          const templateData = await artifactStore
-            .getJson<WeixinTemplate[]>(templateDataRef);
-          const result = await this.dependencies.articleDraftService
-            .draftTemplateData(templateData, articlePlan);
-          const ref = await artifactStore.putJson(
-            artifactStore.createRunKey(
-              runId,
-              "10-drafted-template-data",
-              "json",
-            ),
-            result,
-            { label: "起草后模板数据", contentType: "application/json" },
-          );
-          return { result: ref, artifacts: [ref] };
-        },
-        [templateDataRef, articlePlanRef],
-      );
-
-      const titleRef = await this.runTrackedStep(
-        step,
-        runId,
-        "generate-title",
-        {
-          retries: { limit: 1, delay: "2 second", backoff: "linear" },
-          timeout: "10 minutes",
-        },
-        async () => {
-          const planInputContents = await artifactStore
-            .getJson<ScrapedContent[]>(planInputContentsRef);
-          const result = await this.dependencies.titleService
-            .generateSummaryTitle(planInputContents, {
-              articlePlan,
-              editorialDecision,
-            });
-          const ref = await artifactStore.putJson(
-            artifactStore.createRunKey(runId, "10-title", "json"),
-            { title: result },
-            { label: "标题", contentType: "application/json" },
-          );
-          return { result: ref, artifacts: [ref] };
-        },
-        [planInputContentsRef],
-      );
-      const summaryTitle = (await artifactStore.getJson<{ title: string }>(
-        titleRef,
-      )).title;
-
-      const coverRef = await this.runTrackedStep(
-        step,
-        runId,
-        "generate-cover",
-        {
-          retries: { limit: 2, delay: "5 second", backoff: "exponential" },
-          timeout: "5 minutes",
-        },
-        async () => {
-          const result: CoverGenerationResult = dryRun
-            ? {
-              mediaId: "dry-run-media-id",
-              generated: false,
-              fallback: false,
-              generatorType: "dry-run",
-            }
-            : await this.dependencies.coverService.generateCover(
-              summaryTitle,
-            );
-          const ref = await artifactStore.putJson(
-            artifactStore.createRunKey(runId, "11-cover", "json"),
-            result,
-            { label: "封面", contentType: "application/json" },
-          );
-          return { result: ref, artifacts: [ref] };
-        },
-        [titleRef],
-      );
-      const coverResult = await artifactStore.getJson<CoverGenerationResult>(
-        coverRef,
-      );
-      const mediaId = coverResult.mediaId;
-
-      const renderedTemplateRef = await this.runTrackedStep(
-        step,
-        runId,
-        "render-article-template",
-        {
-          retries: { limit: 0, delay: "2 second", backoff: "linear" },
-          timeout: "12 minutes",
-        },
-        async () => {
-          const templateData = await artifactStore
-            .getJson<WeixinTemplate[]>(draftedTemplateDataRef);
-          const html = await this.dependencies.renderService.render(
-            templateData,
-            { articlePlan },
-          );
-          const ref = await artifactStore.putText(
-            artifactStore.createRunKey(runId, "12-rendered-article", "html"),
-            html,
-            {
-              label: "微信正文 HTML",
-              contentType: "text/html; charset=utf-8",
-            },
-          );
-          return { result: ref, artifacts: [ref] };
-        },
-        [draftedTemplateDataRef],
-      );
-
-      const qualityReviewRef = await this.runTrackedStep(
-        step,
-        runId,
-        "review-article-quality",
-        {
-          retries: { limit: 1, delay: "2 second", backoff: "linear" },
-          timeout: "8 minutes",
-        },
-        async () => {
-          const renderedTemplate = await artifactStore.getText(
-            renderedTemplateRef,
-          );
-          const planInputContents = await artifactStore
-            .getJson<ScrapedContent[]>(planInputContentsRef);
-          const result = await this.dependencies.qualityReviewService
-            .reviewArticle({
-              title: summaryTitle,
-              html: renderedTemplate,
-              articlePlan,
-              topicReport,
-              contents: planInputContents,
-              evidencePack,
-            });
-          const ref = await artifactStore.putJson(
-            artifactStore.createRunKey(runId, "13-quality-review", "json"),
-            result,
-            { label: "质量审稿", contentType: "application/json" },
-          );
-          return { result: ref, artifacts: [ref] };
-        },
-        [
-          renderedTemplateRef,
-          titleRef,
-          articlePlanRef,
-          topicReportRef,
-          planInputContentsRef,
-          evidencePackRef,
-        ],
-      );
-      const qualityReview = await artifactStore.getJson<ArticleQualityReview>(
-        qualityReviewRef,
-      );
-
-      let finalTitle = summaryTitle;
-      let finalHtmlRef = renderedTemplateRef;
-      let finalReview = qualityReview;
-      let finalReviewRef = qualityReviewRef;
-      let revisionSummary = "未修复";
-
-      const maxRevisionRounds = Math.max(
-        0,
-        Math.min(2, this.dependencies.config.qualityGate.maxRevisionRounds),
-      );
-      if (maxRevisionRounds > 0) {
-        const planInputContents = await artifactStore
-          .getJson<ScrapedContent[]>(planInputContentsRef);
-        for (let round = 1; round <= maxRevisionRounds; round++) {
-          if (!shouldReviseArticle(finalReview)) break;
-          const previousTitle = finalTitle;
-          const previousHtmlRef = finalHtmlRef;
-          const previousReview = finalReview;
-          const previousReviewRef = finalReviewRef;
-          const revisionRef = await this.runTrackedStep(
-            step,
-            runId,
-            `revise-article-round-${round}`,
-            {
-              retries: { limit: 1, delay: "2 second", backoff: "linear" },
-              timeout: "8 minutes",
-            },
-            async () => {
-              const currentHtml = await artifactStore.getText(finalHtmlRef);
-              const result = await this.dependencies.revisionService
-                .reviseArticle({
-                  round,
-                  title: finalTitle,
-                  html: currentHtml,
-                  articlePlan,
-                  qualityReview: finalReview,
-                  contents: planInputContents,
-                });
-              const ref = await artifactStore.putJson(
-                artifactStore.createRunKey(
-                  runId,
-                  `15-revision-round-${round}`,
-                  "json",
-                ),
-                result,
-                { label: `文章修复 ${round}`, contentType: "application/json" },
-              );
-              return { result: ref, artifacts: [ref] };
-            },
-            [finalHtmlRef, finalReviewRef, articlePlanRef],
-          );
-          const revision = await artifactStore.getJson<ArticleRevisionResult>(
-            revisionRef,
-          );
-          if (!revision.applied) {
-            revisionSummary = `第 ${round} 轮未应用`;
-            break;
-          }
-
-          const candidateTitle = revision.title;
-          const candidateHtmlRef = await artifactStore.putText(
-            artifactStore.createRunKey(
-              runId,
-              `16-revised-article-round-${round}`,
-              "html",
-            ),
-            revision.html,
-            {
-              label: `修复后 HTML ${round}`,
-              contentType: "text/html; charset=utf-8",
-            },
-          );
-          const candidateReviewRef = await this.runTrackedStep(
-            step,
-            runId,
-            `review-revised-article-round-${round}`,
-            {
-              retries: { limit: 1, delay: "2 second", backoff: "linear" },
-              timeout: "8 minutes",
-            },
-            async () => {
-              const result = await this.dependencies.qualityReviewService
-                .reviewArticle({
-                  title: candidateTitle,
-                  html: revision.html,
-                  articlePlan,
-                  topicReport,
-                  contents: planInputContents,
-                  evidencePack,
-                });
-              const ref = await artifactStore.putJson(
-                artifactStore.createRunKey(
-                  runId,
-                  `17-quality-review-round-${round + 1}`,
-                  "json",
-                ),
-                result,
-                {
-                  label: `质量复审 ${round + 1}`,
-                  contentType: "application/json",
-                },
-              );
-              return { result: ref, artifacts: [ref] };
-            },
-            [
-              candidateHtmlRef,
-              revisionRef,
-              articlePlanRef,
-              planInputContentsRef,
-              evidencePackRef,
-            ],
-          );
-          const candidateReview = await artifactStore
-            .getJson<ArticleQualityReview>(
-              candidateReviewRef,
-            );
-
-          if (!shouldAcceptArticleRevision(previousReview, candidateReview)) {
-            finalTitle = previousTitle;
-            finalHtmlRef = previousHtmlRef;
-            finalReview = previousReview;
-            finalReviewRef = previousReviewRef;
-            revisionSummary = `第 ${round} 轮修复未采纳: ${
-              formatQualityReviewSummary(previousReview)
-            } -> ${formatQualityReviewSummary(candidateReview)}`;
-            logger.warn(`[文章修复] ${revisionSummary}`);
-            break;
-          }
-
-          finalTitle = candidateTitle;
-          finalHtmlRef = candidateHtmlRef;
-          finalReviewRef = candidateReviewRef;
-          finalReview = candidateReview;
-          revisionSummary = `第 ${round} 轮修复: ${
-            revision.changedFields.join(", ")
-          }`;
+          articleFailures.push({
+            topicTitle: target.topicTitle,
+            error: message,
+          });
         }
       }
 
-      const finalTitleRef = await artifactStore.putJson(
-        artifactStore.createRunKey(runId, "18-final-title", "json"),
-        { title: finalTitle },
-        { label: "最终标题", contentType: "application/json" },
-      );
-      const finalHtmlSnapshotRef = finalHtmlRef === renderedTemplateRef
-        ? renderedTemplateRef
-        : await artifactStore.putText(
-          artifactStore.createRunKey(runId, "19-final-article", "html"),
-          await artifactStore.getText(finalHtmlRef),
-          {
-            label: "最终微信正文 HTML",
-            contentType: "text/html; charset=utf-8",
-          },
+      if (!articleResults.length) {
+        throw new Error(
+          articleFailures.map((failure) =>
+            `${failure.topicTitle}: ${failure.error}`
+          ).join("；") || "没有生成任何文章",
         );
+      }
 
-      const publishRef = await this.runTrackedStep(
-        step,
-        runId,
-        "publish-article",
-        {
-          retries: { limit: 3, delay: "10 second", backoff: "exponential" },
-          timeout: "5 minutes",
-        },
-        async () => {
-          const publishResultKey = artifactStore.createRunKey(
-            runId,
-            "14-publish-result",
-            "json",
-          );
-          const existingPublishResult = await artifactStore.getObject(
-            publishResultKey,
-          );
-          if (existingPublishResult) {
-            const ref: ArtifactRef = {
-              ...existingPublishResult.ref,
-              label: existingPublishResult.ref.label ?? "发布结果",
-            };
-            return { result: ref, artifacts: [ref] };
-          }
-
-          const renderedTemplate = await artifactStore.getText(
-            finalHtmlSnapshotRef,
-          );
-          const dryRunPreviewRef = dryRun
-            ? await this.dependencies.dryRunOutputService.writeHtml(
-              runId,
-              renderedTemplate,
-            )
-            : undefined;
-          const qualityGateDecision = evaluateArticleQualityGate({
-            review: finalReview,
-            config: this.dependencies.config.qualityGate,
-            dryRun,
-            forcePublish: event.payload.forcePublish,
-          });
-          if (qualityGateDecision.bypassed) {
-            logger.warn(`[发布保护] ${qualityGateDecision.reason}`);
-          }
-          const blockedPublishResult = !qualityGateDecision.allowed
-            ? createBlockedPublishResult(qualityGateDecision)
-            : undefined;
-          const publishResult = dryRun
-            ? {
-              publishId: "dry-run",
-              status: "draft" as const,
-              publishedAt: new Date(),
-              platform: "weixin",
-              url: dryRunPreviewRef?.key,
-            }
-            : blockedPublishResult
-            ? blockedPublishResult
-            : await this.publishArticle(
-              renderedTemplate,
-              finalTitle,
-              mediaId,
-            );
-          const ref = await artifactStore.putJson(
-            publishResultKey,
-            publishResult,
-            { label: "发布结果", contentType: "application/json" },
-          );
-          return {
-            result: ref,
-            artifacts: [dryRunPreviewRef, ref].filter(Boolean) as ArtifactRef[],
-          };
-        },
-        [finalHtmlSnapshotRef, finalTitleRef, coverRef, finalReviewRef],
-      );
-      const publishResult = await artifactStore.getJson<PublishResult>(
-        publishRef,
-      );
-      await this.dependencies.runtime.editorialMemoryStore.recordArticle({
-        runId,
-        profileId: this.dependencies.config.profileId,
-        accountId: this.dependencies.config.accountId,
-        title: finalTitle,
-        thesis: articlePlan.thesis,
-        keywords: extractTopicKeywords(topicReport),
-        topicTitles: topicReport.clusters.map((cluster) => cluster.title),
-        sourceUrls: extractSourceUrls(
-          await artifactStore.getJson<ScrapedContent[]>(processedContentsRef),
+      const articleSummaryLines = [
+        ...articleResults.map((result, index) => [
+          `- 第 ${index + 1} 篇《${result.title}》`,
+          `  计划: ${formatArticlePlanSummary(result.plan)}`,
+          `  修复: ${result.revisionSummary}`,
+          `  审稿: ${formatQualityReviewSummary(result.review)}`,
+          `  封面: ${formatCoverSummary(result.cover)}`,
+          `  发布: ${formatPublishSummary(result.publishResult, dryRun)}`,
+        ].join("\n        ")),
+        ...articleFailures.map((failure) =>
+          `- 生成失败《${failure.topicTitle}》: ${failure.error}`
         ),
-        qualityScore: finalReview.overallScore,
-        publishStatus: publishResult.status,
-        dryRun,
-      }).catch((error) => {
-        const message = error instanceof Error ? error.message : String(error);
-        logger.warn(`[编辑记忆] 文章记忆写入失败: ${message}`);
-      });
-
+      ];
       const summary = `
         工作流执行完成
         - 账号: ${this.dependencies.config.accountId || "default"}
@@ -935,23 +504,28 @@ export class WeixinArticleWorkflow {
         - 重复: ${this.dependencies.stats.duplicates} 条
         - 选题: ${formatTopicSummary(topicReport)}
         - 编辑决策: ${formatEditorialDecisionSummary(editorialDecision)}
-        - 文章计划: ${formatArticlePlanSummary(articlePlan)}
-        - 修复: ${revisionSummary}
-        - 质量审稿: ${formatQualityReviewSummary(finalReview)}
-        - 封面: ${formatCoverSummary(coverResult)}
-        - 发布: ${formatPublishSummary(publishResult, dryRun)}`.trim();
+        - 生成文章: ${articleResults.length} 篇${
+          articleFailures.length ? `，失败 ${articleFailures.length} 篇` : ""
+        }
+        ${articleSummaryLines.join("\n        ")}`.trim();
 
       await runStateStore.finishRun(runId, {
         summary,
         artifacts: (await runStateStore.getRun(runId))?.artifacts ??
-          [publishRef],
+          [articleResults[articleResults.length - 1].publishRef],
       });
 
       logger.info(`[工作流完成] ${summary}`);
 
-      if (publishResult.status === "blocked") {
+      if (
+        articleResults.some((result) =>
+          result.publishResult.status === "blocked"
+        )
+      ) {
         await this.dependencies.notifier.warning("发布被质量门禁拦截", summary);
-      } else if (this.dependencies.stats.failed > 0) {
+      } else if (
+        articleFailures.length > 0 || this.dependencies.stats.failed > 0
+      ) {
         await this.dependencies.notifier.warning(
           "工作流完成(部分失败)",
           summary,
@@ -959,6 +533,7 @@ export class WeixinArticleWorkflow {
       } else {
         await this.dependencies.notifier.success("工作流完成", summary);
       }
+
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
 
@@ -973,6 +548,565 @@ export class WeixinArticleWorkflow {
       await this.dependencies.notifier.error("工作流失败", message);
       throw error;
     }
+  }
+
+  private async produceArticle(input: {
+    step: WorkflowStepContext;
+    runId: string;
+    dryRun: boolean;
+    event: WorkflowEvent<WeixinWorkflowParams>;
+    suffix: string;
+    topicReport: EditorialTopicReport;
+    editorialDecision: EditorialDecision;
+    topicReportRef: ArtifactRef;
+    editorialDecisionRef: ArtifactRef;
+    processedContentsRef: ArtifactRef;
+  }): Promise<ArticleRunResult> {
+    const {
+      step,
+      runId,
+      dryRun,
+      event,
+      suffix,
+      topicReport,
+      editorialDecision,
+      topicReportRef,
+      editorialDecisionRef,
+      processedContentsRef,
+    } = input;
+    const artifactStore = this.dependencies.runtime.artifactStore;
+
+    const evidencePackRef = await this.runTrackedStep(
+      step,
+      runId,
+      `research-evidence${suffix}`,
+      {
+        retries: { limit: 1, delay: "2 second", backoff: "linear" },
+        timeout: "10 minutes",
+      },
+      async () => {
+        const processedContents = await artifactStore
+          .getJson<ScrapedContent[]>(processedContentsRef);
+        const result = await this.dependencies.researchService
+          .createEvidencePack({
+            topicReport,
+            editorialDecision,
+            contents: processedContents,
+          });
+        const ref = await artifactStore.putJson(
+          artifactStore.createRunKey(runId, `08-evidence-pack${suffix}`, "json"),
+          result,
+          { label: "补充证据包", contentType: "application/json" },
+        );
+        return { result: ref, artifacts: [ref] };
+      },
+      [topicReportRef, editorialDecisionRef, processedContentsRef],
+    );
+    const evidencePack = await artifactStore.getJson<EvidencePack>(
+      evidencePackRef,
+    );
+
+    const planInputContentsRef = await this.runTrackedStep(
+      step,
+      runId,
+      `align-plan-contents${suffix}`,
+      async () => {
+        const processedContents = await artifactStore
+          .getJson<ScrapedContent[]>(processedContentsRef);
+        const result = alignArticleContentsForPlan({
+          processedContents,
+          evidencePack,
+          editorialDecision,
+        });
+        const ref = await artifactStore.putJson(
+          artifactStore.createRunKey(
+            runId,
+            `08-plan-input-contents${suffix}`,
+            "json",
+          ),
+          result,
+          { label: "计划输入内容", contentType: "application/json" },
+        );
+        return { result: ref, artifacts: [ref] };
+      },
+      [processedContentsRef, evidencePackRef, editorialDecisionRef],
+    );
+
+    const articlePlanRef = await this.runTrackedStep(
+      step,
+      runId,
+      `plan-article${suffix}`,
+      {
+        retries: { limit: 1, delay: "2 second", backoff: "linear" },
+        timeout: "8 minutes",
+      },
+      async () => {
+        const planInputContents = await artifactStore
+          .getJson<ScrapedContent[]>(planInputContentsRef);
+        const result = await this.dependencies.articlePlanService
+          .createArticlePlan(
+            topicReport,
+            planInputContents,
+            editorialDecision,
+            evidencePack,
+          );
+        const ref = await artifactStore.putJson(
+          artifactStore.createRunKey(runId, `08-article-plan${suffix}`, "json"),
+          result,
+          { label: "文章计划", contentType: "application/json" },
+        );
+        return { result: ref, artifacts: [ref] };
+      },
+      [
+        topicReportRef,
+        planInputContentsRef,
+        editorialDecisionRef,
+        evidencePackRef,
+      ],
+    );
+    const articlePlan = await artifactStore.getJson<ArticlePlan>(
+      articlePlanRef,
+    );
+
+    const templateDataRef = await this.runTrackedStep(
+      step,
+      runId,
+      `prepare-template-data${suffix}`,
+      async () => {
+        const planInputContents = await artifactStore
+          .getJson<ScrapedContent[]>(planInputContentsRef);
+        const result = this.dependencies.renderService.toTemplateData(
+          planInputContents,
+          articlePlan,
+        );
+        const ref = await artifactStore.putJson(
+          artifactStore.createRunKey(runId, `09-template-data${suffix}`, "json"),
+          result,
+          { label: "模板数据", contentType: "application/json" },
+        );
+        return { result: ref, artifacts: [ref] };
+      },
+      [planInputContentsRef],
+    );
+
+    const draftedTemplateDataRef = await this.runTrackedStep(
+      step,
+      runId,
+      `draft-article-content${suffix}`,
+      {
+        retries: { limit: 1, delay: "2 second", backoff: "linear" },
+        timeout: "10 minutes",
+      },
+      async () => {
+        const templateData = await artifactStore
+          .getJson<WeixinTemplate[]>(templateDataRef);
+        const result = await this.dependencies.articleDraftService
+          .draftTemplateData(templateData, articlePlan);
+        const ref = await artifactStore.putJson(
+          artifactStore.createRunKey(
+            runId,
+            `10-drafted-template-data${suffix}`,
+            "json",
+          ),
+          result,
+          { label: "起草后模板数据", contentType: "application/json" },
+        );
+        return { result: ref, artifacts: [ref] };
+      },
+      [templateDataRef, articlePlanRef],
+    );
+
+    const titleRef = await this.runTrackedStep(
+      step,
+      runId,
+      `generate-title${suffix}`,
+      {
+        retries: { limit: 1, delay: "2 second", backoff: "linear" },
+        timeout: "10 minutes",
+      },
+      async () => {
+        const planInputContents = await artifactStore
+          .getJson<ScrapedContent[]>(planInputContentsRef);
+        const result = await this.dependencies.titleService
+          .generateSummaryTitle(planInputContents, {
+            articlePlan,
+            editorialDecision,
+          });
+        const ref = await artifactStore.putJson(
+          artifactStore.createRunKey(runId, `10-title${suffix}`, "json"),
+          { title: result },
+          { label: "标题", contentType: "application/json" },
+        );
+        return { result: ref, artifacts: [ref] };
+      },
+      [planInputContentsRef],
+    );
+    const summaryTitle = (await artifactStore.getJson<{ title: string }>(
+      titleRef,
+    )).title;
+
+    const coverRef = await this.runTrackedStep(
+      step,
+      runId,
+      `generate-cover${suffix}`,
+      {
+        retries: { limit: 2, delay: "5 second", backoff: "exponential" },
+        timeout: "5 minutes",
+      },
+      async () => {
+        const result: CoverGenerationResult = dryRun
+          ? {
+            mediaId: "dry-run-media-id",
+            generated: false,
+            fallback: false,
+            generatorType: "dry-run",
+          }
+          : await this.dependencies.coverService.generateCover(
+            summaryTitle,
+          );
+        const ref = await artifactStore.putJson(
+          artifactStore.createRunKey(runId, `11-cover${suffix}`, "json"),
+          result,
+          { label: "封面", contentType: "application/json" },
+        );
+        return { result: ref, artifacts: [ref] };
+      },
+      [titleRef],
+    );
+    const coverResult = await artifactStore.getJson<CoverGenerationResult>(
+      coverRef,
+    );
+    const mediaId = coverResult.mediaId;
+
+    const renderedTemplateRef = await this.runTrackedStep(
+      step,
+      runId,
+      `render-article-template${suffix}`,
+      {
+        retries: { limit: 0, delay: "2 second", backoff: "linear" },
+        timeout: "12 minutes",
+      },
+      async () => {
+        const templateData = await artifactStore
+          .getJson<WeixinTemplate[]>(draftedTemplateDataRef);
+        const html = await this.dependencies.renderService.render(
+          templateData,
+          { articlePlan },
+        );
+        const ref = await artifactStore.putText(
+          artifactStore.createRunKey(runId, `12-rendered-article${suffix}`, "html"),
+          html,
+          {
+            label: "微信正文 HTML",
+            contentType: "text/html; charset=utf-8",
+          },
+        );
+        return { result: ref, artifacts: [ref] };
+      },
+      [draftedTemplateDataRef],
+    );
+
+    const qualityReviewRef = await this.runTrackedStep(
+      step,
+      runId,
+      `review-article-quality${suffix}`,
+      {
+        retries: { limit: 1, delay: "2 second", backoff: "linear" },
+        timeout: "8 minutes",
+      },
+      async () => {
+        const renderedTemplate = await artifactStore.getText(
+          renderedTemplateRef,
+        );
+        const planInputContents = await artifactStore
+          .getJson<ScrapedContent[]>(planInputContentsRef);
+        const result = await this.dependencies.qualityReviewService
+          .reviewArticle({
+            title: summaryTitle,
+            html: renderedTemplate,
+            articlePlan,
+            topicReport,
+            contents: planInputContents,
+            evidencePack,
+          });
+        const ref = await artifactStore.putJson(
+          artifactStore.createRunKey(runId, `13-quality-review${suffix}`, "json"),
+          result,
+          { label: "质量审稿", contentType: "application/json" },
+        );
+        return { result: ref, artifacts: [ref] };
+      },
+      [
+        renderedTemplateRef,
+        titleRef,
+        articlePlanRef,
+        topicReportRef,
+        planInputContentsRef,
+        evidencePackRef,
+      ],
+    );
+    const qualityReview = await artifactStore.getJson<ArticleQualityReview>(
+      qualityReviewRef,
+    );
+
+    let finalTitle = summaryTitle;
+    let finalHtmlRef = renderedTemplateRef;
+    let finalReview = qualityReview;
+    let finalReviewRef = qualityReviewRef;
+    let revisionSummary = "未修复";
+
+    const maxRevisionRounds = Math.max(
+      0,
+      Math.min(2, this.dependencies.config.qualityGate.maxRevisionRounds),
+    );
+    if (maxRevisionRounds > 0) {
+      const planInputContents = await artifactStore
+        .getJson<ScrapedContent[]>(planInputContentsRef);
+      for (let round = 1; round <= maxRevisionRounds; round++) {
+        if (!shouldReviseArticle(finalReview)) break;
+        const previousTitle = finalTitle;
+        const previousHtmlRef = finalHtmlRef;
+        const previousReview = finalReview;
+        const previousReviewRef = finalReviewRef;
+        const revisionRef = await this.runTrackedStep(
+          step,
+          runId,
+          `revise-article-round-${round}${suffix}`,
+          {
+            retries: { limit: 1, delay: "2 second", backoff: "linear" },
+            timeout: "8 minutes",
+          },
+          async () => {
+            const currentHtml = await artifactStore.getText(finalHtmlRef);
+            const result = await this.dependencies.revisionService
+              .reviseArticle({
+                round,
+                title: finalTitle,
+                html: currentHtml,
+                articlePlan,
+                qualityReview: finalReview,
+                contents: planInputContents,
+              });
+            const ref = await artifactStore.putJson(
+              artifactStore.createRunKey(
+                runId,
+                `15-revision-round-${round}${suffix}`,
+                "json",
+              ),
+              result,
+              { label: `文章修复 ${round}`, contentType: "application/json" },
+            );
+            return { result: ref, artifacts: [ref] };
+          },
+          [finalHtmlRef, finalReviewRef, articlePlanRef],
+        );
+        const revision = await artifactStore.getJson<ArticleRevisionResult>(
+          revisionRef,
+        );
+        if (!revision.applied) {
+          revisionSummary = `第 ${round} 轮未应用`;
+          break;
+        }
+
+        const candidateTitle = revision.title;
+        const candidateHtmlRef = await artifactStore.putText(
+          artifactStore.createRunKey(
+            runId,
+            `16-revised-article-round-${round}${suffix}`,
+            "html",
+          ),
+          revision.html,
+          {
+            label: `修复后 HTML ${round}`,
+            contentType: "text/html; charset=utf-8",
+          },
+        );
+        const candidateReviewRef = await this.runTrackedStep(
+          step,
+          runId,
+          `review-revised-article-round-${round}${suffix}`,
+          {
+            retries: { limit: 1, delay: "2 second", backoff: "linear" },
+            timeout: "8 minutes",
+          },
+          async () => {
+            const result = await this.dependencies.qualityReviewService
+              .reviewArticle({
+                title: candidateTitle,
+                html: revision.html,
+                articlePlan,
+                topicReport,
+                contents: planInputContents,
+                evidencePack,
+              });
+            const ref = await artifactStore.putJson(
+              artifactStore.createRunKey(
+                runId,
+                `17-quality-review-round-${round + 1}${suffix}`,
+                "json",
+              ),
+              result,
+              {
+                label: `质量复审 ${round + 1}`,
+                contentType: "application/json",
+              },
+            );
+            return { result: ref, artifacts: [ref] };
+          },
+          [
+            candidateHtmlRef,
+            revisionRef,
+            articlePlanRef,
+            planInputContentsRef,
+            evidencePackRef,
+          ],
+        );
+        const candidateReview = await artifactStore
+          .getJson<ArticleQualityReview>(
+            candidateReviewRef,
+          );
+
+        if (!shouldAcceptArticleRevision(previousReview, candidateReview)) {
+          finalTitle = previousTitle;
+          finalHtmlRef = previousHtmlRef;
+          finalReview = previousReview;
+          finalReviewRef = previousReviewRef;
+          revisionSummary = `第 ${round} 轮修复未采纳: ${
+            formatQualityReviewSummary(previousReview)
+          } -> ${formatQualityReviewSummary(candidateReview)}`;
+          logger.warn(`[文章修复] ${revisionSummary}`);
+          break;
+        }
+
+        finalTitle = candidateTitle;
+        finalHtmlRef = candidateHtmlRef;
+        finalReviewRef = candidateReviewRef;
+        finalReview = candidateReview;
+        revisionSummary = `第 ${round} 轮修复: ${
+          revision.changedFields.join(", ")
+        }`;
+      }
+    }
+
+    const finalTitleRef = await artifactStore.putJson(
+      artifactStore.createRunKey(runId, `18-final-title${suffix}`, "json"),
+      { title: finalTitle },
+      { label: "最终标题", contentType: "application/json" },
+    );
+    const finalHtmlSnapshotRef = finalHtmlRef === renderedTemplateRef
+      ? renderedTemplateRef
+      : await artifactStore.putText(
+        artifactStore.createRunKey(runId, `19-final-article${suffix}`, "html"),
+        await artifactStore.getText(finalHtmlRef),
+        {
+          label: "最终微信正文 HTML",
+          contentType: "text/html; charset=utf-8",
+        },
+      );
+
+    const publishRef = await this.runTrackedStep(
+      step,
+      runId,
+      `publish-article${suffix}`,
+      {
+        retries: { limit: 3, delay: "10 second", backoff: "exponential" },
+        timeout: "5 minutes",
+      },
+      async () => {
+        const publishResultKey = artifactStore.createRunKey(
+          runId,
+          `14-publish-result${suffix}`,
+          "json",
+        );
+        const existingPublishResult = await artifactStore.getObject(
+          publishResultKey,
+        );
+        if (existingPublishResult) {
+          const ref: ArtifactRef = {
+            ...existingPublishResult.ref,
+            label: existingPublishResult.ref.label ?? "发布结果",
+          };
+          return { result: ref, artifacts: [ref] };
+        }
+
+        const renderedTemplate = await artifactStore.getText(
+          finalHtmlSnapshotRef,
+        );
+        const dryRunPreviewRef = dryRun
+          ? await this.dependencies.dryRunOutputService.writeHtml(
+            runId,
+            renderedTemplate,
+          )
+          : undefined;
+        const qualityGateDecision = evaluateArticleQualityGate({
+          review: finalReview,
+          config: this.dependencies.config.qualityGate,
+          dryRun,
+          forcePublish: event.payload.forcePublish,
+        });
+        if (qualityGateDecision.bypassed) {
+          logger.warn(`[发布保护] ${qualityGateDecision.reason}`);
+        }
+        const blockedPublishResult = !qualityGateDecision.allowed
+          ? createBlockedPublishResult(qualityGateDecision)
+          : undefined;
+        const publishResult = dryRun
+          ? {
+            publishId: "dry-run",
+            status: "draft" as const,
+            publishedAt: new Date(),
+            platform: "weixin",
+            url: dryRunPreviewRef?.key,
+          }
+          : blockedPublishResult
+          ? blockedPublishResult
+          : await this.publishArticle(
+            renderedTemplate,
+            finalTitle,
+            mediaId,
+          );
+        const ref = await artifactStore.putJson(
+          publishResultKey,
+          publishResult,
+          { label: "发布结果", contentType: "application/json" },
+        );
+        return {
+          result: ref,
+          artifacts: [dryRunPreviewRef, ref].filter(Boolean) as ArtifactRef[],
+        };
+      },
+      [finalHtmlSnapshotRef, finalTitleRef, coverRef, finalReviewRef],
+    );
+    const publishResult = await artifactStore.getJson<PublishResult>(
+      publishRef,
+    );
+    await this.dependencies.runtime.editorialMemoryStore.recordArticle({
+      runId,
+      profileId: this.dependencies.config.profileId,
+      accountId: this.dependencies.config.accountId,
+      title: finalTitle,
+      thesis: articlePlan.thesis,
+      keywords: extractTopicKeywords(topicReport),
+      topicTitles: topicReport.clusters.map((cluster) => cluster.title),
+      sourceUrls: extractSourceUrls(
+        await artifactStore.getJson<ScrapedContent[]>(processedContentsRef),
+      ),
+      qualityScore: finalReview.overallScore,
+      publishStatus: publishResult.status,
+      dryRun,
+    }).catch((error) => {
+      const message = error instanceof Error ? error.message : String(error);
+      logger.warn(`[编辑记忆] 文章记忆写入失败: ${message}`);
+    });
+    return {
+      title: finalTitle,
+      plan: articlePlan,
+      review: finalReview,
+      cover: coverResult,
+      revisionSummary,
+      publishResult,
+      publishRef,
+    };
   }
 
   private async runTrackedStep<T>(
@@ -1175,4 +1309,73 @@ function formatPublishSummary(result: PublishResult, dryRun: boolean): string {
     return `被质量门禁拦截${result.reason ? `: ${result.reason}` : ""}`;
   }
   return "成功";
+}
+
+interface ArticleRunResult {
+  title: string;
+  plan: ArticlePlan;
+  review: ArticleQualityReview;
+  cover: CoverGenerationResult;
+  revisionSummary: string;
+  publishResult: PublishResult;
+  publishRef: ArtifactRef;
+}
+
+interface ArticleTarget {
+  topicId: string;
+  topicTitle: string;
+}
+
+function resolveArticlesPerRun(
+  payloadValue: number | undefined,
+  configValue: number | undefined,
+): number {
+  const raw = payloadValue ?? configValue ?? 1;
+  if (!Number.isFinite(raw)) return 1;
+  return Math.min(5, Math.max(1, Math.floor(raw)));
+}
+
+function selectArticleTargets(
+  topicReport: EditorialTopicReport,
+  decision: EditorialDecision,
+  processedContents: ScrapedContent[],
+  count: number,
+): ArticleTarget[] {
+  const processedIds = new Set(processedContents.map((content) => content.id));
+  const clustersById = new Map(
+    topicReport.clusters.map((cluster) => [cluster.id, cluster]),
+  );
+  const orderedTopicIds: string[] = [];
+  const pushTopic = (topicId?: string) => {
+    if (topicId && !orderedTopicIds.includes(topicId)) {
+      orderedTopicIds.push(topicId);
+    }
+  };
+  pushTopic(decision.leadTopicId);
+  for (const topic of decision.selectedTopics ?? []) {
+    pushTopic(topic.topicId);
+  }
+  const scoredTopics = [...topicReport.scores]
+    .sort((left, right) => right.finalScore - left.finalScore);
+  for (const score of scoredTopics) pushTopic(score.topicId);
+
+  const targets: ArticleTarget[] = [];
+  const usedPrimaryIds = new Set<string>();
+  for (const topicId of orderedTopicIds) {
+    if (targets.length >= count) break;
+    const cluster = clustersById.get(topicId);
+    if (!cluster) continue;
+    const primaryId = cluster.primaryArticleId ?? cluster.articleIds[0];
+    if (!primaryId || !processedIds.has(primaryId)) continue;
+    if (usedPrimaryIds.has(primaryId)) continue;
+    usedPrimaryIds.add(primaryId);
+    targets.push({ topicId, topicTitle: cluster.title });
+  }
+  if (!targets.length && processedContents[0]) {
+    targets.push({
+      topicId: decision.leadTopicId,
+      topicTitle: processedContents[0].title,
+    });
+  }
+  return targets;
 }

@@ -33,8 +33,8 @@ ${brandGuide}
 ${newsroomStyle}
 
 任务目标：
-1. 从主题层判断今天应该怎么写，而不是简单拼接每篇文章。
-2. 明确一条主线观点，让正文围绕主线展开；如果素材不够支撑主线，就明确写成精选短评。
+1. 一篇文章只写一个主题：先从编辑决策里选定 1 篇主线文章，全文只围绕这一篇展开，不要把多篇文章拼成一篇合集。
+2. 明确一条主线观点，让正文围绕主线展开；其他文章只能作为背景证据被引用，不得单独成节。
 3. 给出章节安排、标题方向、封面方向、正文配图意图和风险边界。
 4. 不新增事实，不编造数据、来源、结论或链接。
 
@@ -80,14 +80,14 @@ ${newsroomStyle}
 }
 
 规划原则：
-1. format 要根据内容选择，不要默认科技日报：
-   - 多个短消息：daily-brief
+1. format 要根据主线文章的内容选择，不要默认科技日报：
+   - 主线本身就是一条短消息：daily-brief
    - 一个主线事件且信息充分：deep-analysis 或 trend-analysis
    - 工具、产品、模型、平台能力更新：product-review
    - 教程、实践路径、操作指南：tutorial
    - 对话或连续问答内容：interview
-   - 主题分散但都值得提：mixed
-2. sections 控制在 3-6 个，必须引用真实 articleIds。
+   - 不要把多篇文章拼成日报式合集；主题分散时也只选最值得写的那一篇成文，其余放弃。
+2. sections 是主线文章内部的小节（背景、展开、细节、影响、结论），控制在 3-5 个；每个 section 的 articleIds 只能包含主线文章的 id；其他文章如需引用，只能写进 keyPoints 并注明出处，不得新增以其他文章为主的 section。
 3. titleDirections 给 3 个方向，必须像真实媒体标题：具体、短、有新闻钩子；禁止“AI速递”“今日快报”“一文看懂”等模板标题。
 4. coverDirection 应该能直接指导图片生成，不要只写“科技感”。
 5. bodyImagePlan 只规划真正有助于理解的图片，不要为了装饰配图。
@@ -130,14 +130,17 @@ export function getArticlePlanUserPrompt(
         : undefined,
     };
   });
-  const compactArticles = contents.map((content, index) => ({
+  // 2026-11-20：llama-server 上下文只有 4096 token，68 篇全量摘录会把提示词
+  // 撑到 10 万 token、直接报 HTTP 400。只取前 10 篇、每篇摘录 400 字，
+  // 提示词控制在 16384 上下文能装下的范围。
+  const compactArticles = contents.slice(0, 10).map((content, index) => ({
     index: index + 1,
     id: content.id,
     title: content.title,
     url: content.url,
     publishDate: content.publishDate,
     keywords: readKeywords(content.metadata),
-    excerpt: content.content.slice(0, 900),
+    excerpt: content.content.slice(0, 400),
   }));
 
   return `请为本次微信文章生成 Article Plan。

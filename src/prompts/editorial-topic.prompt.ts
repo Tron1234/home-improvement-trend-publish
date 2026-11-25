@@ -113,10 +113,8 @@ ${
       `序号: ${index + 1}\n` +
       `文章ID: ${content.id}\n` +
       `标题: ${content.title}\n` +
-      `URL: ${content.url}\n` +
       `发布时间: ${content.publishDate || "未知"}\n` +
-      `来源信息: ${JSON.stringify(content.metadata ?? {})}\n` +
-      `内容摘要:\n${content.content.slice(0, 2200)}\n` +
+      `内容摘要:\n${excerptPlainText(content.content, 120)}\n` +
       `---`
     )).join("\n\n")
   }`;
@@ -189,4 +187,23 @@ ${topicFeedback || "暂无主题级取舍。"}
 来源表现摘要：
 ${sources || "暂无来源表现。"}
 `;
+}
+
+// 2026-11-25 本地模型上下文只有 24576 token：聚类提示词不能再塞每篇 2200 字
+// 原文（68 篇合计 8 万+ token，服务器直接 HTTP 400）。聚类只需要标题加开头
+// 一小段纯文本即可判断主题，故去 HTML 标签后只取前 120 字，并去掉来源
+// JSON 与 URL 行（文章ID 已能唯一定位），把整段提示词压进上下文预算。
+function excerptPlainText(html: string, maxChars: number): string {
+  const text = html
+    .replace(/<[^>]+>/g, " ")
+    .replace(/&nbsp;/g, " ")
+    .replace(/&amp;/g, "&")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&middot;/g, "·")
+    .replace(/\s+/g, " ")
+    .trim();
+  return text.slice(0, maxChars);
 }
