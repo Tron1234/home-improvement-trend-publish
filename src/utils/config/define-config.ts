@@ -10,6 +10,7 @@ export type ArticleTemplateType =
   | "product"
   | "darktech"
   | "dynamic"
+  | "themed"
   | "random";
 
 export type FetchProviderName =
@@ -280,9 +281,19 @@ export interface ArticleRendererConfig {
    * 微信文章模板。
    *
    * 使用 "dynamic" 时，会让 AI 根据本次文章列表生成微信兼容的内联 HTML。
+   * 使用 "themed" 时，子进程调用 wechat-skill 的确定性主题渲染器排版。
    * 使用 "random" 时，每次运行会随机选择一个静态模板。
    */
   template?: ArticleTemplateType;
+  /** 主题排版（template 为 "themed" 时生效）。 */
+  themed?: {
+    /** 主题标识，默认 "peach-soft"（陶然）。 */
+    theme?: string;
+    /** render_article.py 路径，默认 "../wechat-skill/render_article.py"。 */
+    scriptPath?: string;
+    /** Python 解释器，默认 "python3"。 */
+    pythonPath?: string;
+  };
   /**
    * 提示词风格。
    *
@@ -649,6 +660,11 @@ export interface ResolvedTrendPublishConfig {
       renderer: {
         template: ArticleTemplateType;
         promptProfile: PromptProfileName;
+        themed: {
+          theme: string;
+          scriptPath: string;
+          pythonPath: string;
+        };
       };
       publisher: {
         provider: ArticlePublisherProvider;
@@ -971,6 +987,12 @@ export function resolveTrendPublishConfig(
         renderer: {
           template: articleRenderer.template ?? "minimal",
           promptProfile: articleRenderer.promptProfile ?? "interior",
+          themed: {
+            theme: articleRenderer.themed?.theme ?? "peach-soft",
+            scriptPath: articleRenderer.themed?.scriptPath ??
+              "../wechat-skill/render_article.py",
+            pythonPath: articleRenderer.themed?.pythonPath ?? "python3",
+          },
         },
         publisher: {
           provider: articlePublisher.provider ?? "weixin",

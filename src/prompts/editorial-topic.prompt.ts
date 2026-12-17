@@ -96,6 +96,7 @@ export function getEditorialTopicUserPrompt(
 - 每篇文章最多只能归入一个主题。
 - 同主题多来源时，选择信息量最高的一篇作为 primaryArticleId。
 - 如果文章质量很低，可以不归入任何主题。
+- articleIds 与 primaryArticleId 必须逐字复制候选文章中给出的文章ID，不得改写、缩写或用序号代替，否则该主题会被判为无效。
 - 不要新增事实，不要改写文章观点。
 - title 要像编辑选题标题，不要照抄营销标题。
 - title 不要写成“AI速递”“今日快报”“行业观察”这类栏目名，要体现主题的新鲜点。

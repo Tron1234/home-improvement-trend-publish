@@ -4,6 +4,8 @@ import { WeixinTemplate } from "@src/features/weixin-article/domain/renderable-a
 
 export interface WeixinArticleRenderContext {
   articlePlan?: ArticlePlan;
+  /** 文章标题，主题排版的标题引言卡使用。 */
+  title?: string;
 }
 
 export interface WeixinArticleRenderer {
@@ -160,8 +162,11 @@ function sourceExcerptForGrounding(content: ScrapedContent): string {
       "string"
     ? content.metadata.originalContentExcerpt
     : content.content;
-  const processedBody = truncateText(content.content, 800);
-  const originalBody = truncateText(originalContent, 1200);
+  // 2026-12-02：摘录是起草模型和正文兜底的唯一取材，原预算（处理后
+  // 800 / 原文 1200）去重后常不足 800 字，达不到每篇最少 800 字的
+  // 要求（manual-bb0dd60e 实证唯一可读文本只有约 757 字），放宽到 1600。
+  const processedBody = truncateText(content.content, 1600);
+  const originalBody = truncateText(originalContent, 1600);
   const processed = `${content.title}\n${processedBody}`;
   const original = `${originalTitle}\n${originalBody}`;
   if (original === processed) return original;

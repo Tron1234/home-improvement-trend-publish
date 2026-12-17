@@ -170,6 +170,7 @@ export async function createWeixinArticleDependencies(
         imageLayoutService,
         publisher,
         renderer.template,
+        renderer.themed,
       ),
     ),
     dryRunOutputService: new WeixinArticleDryRunOutputService(artifactStore),

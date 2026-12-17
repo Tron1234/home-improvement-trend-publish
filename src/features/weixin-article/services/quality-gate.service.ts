@@ -43,7 +43,7 @@ export function evaluateArticleQualityGate(
       allowed: true,
       bypassed: false,
       action: "allow",
-      reason: "质量审稿通过",
+      reason: describeReviewOutcome(input.review, input.config),
     };
   }
 
@@ -85,17 +85,21 @@ function getQualityBlockReason(
     }
   }
 
-  if (!review.allowPublish) {
-    return `审稿结论不允许发布: ${review.recommendedAction}`;
-  }
-
-  if (review.recommendedAction !== "publish") {
-    return `审稿建议为 ${review.recommendedAction}`;
-  }
-
-  if (review.overallScore < config.minScore) {
-    return `质量分 ${review.overallScore} 低于门禁 ${config.minScore}`;
-  }
-
   return null;
+}
+
+function describeReviewOutcome(
+  review: ArticleQualityReview,
+  config: ArticleQualityGateConfig,
+): string {
+  if (
+    review.allowPublish && review.recommendedAction === "publish" &&
+    review.overallScore >= config.minScore
+  ) {
+    return "质量审稿通过";
+  }
+  // 草稿放宽规则（2026-12-01 用户定）：本步只是创建微信草稿供人工
+  // 审核，不是群发。blocker 与高危事实问题已在上方拦截；低分、
+  // dry-run-only、revise 等结论只记录在案，不再拦建草稿。
+  return `审稿结论为 ${review.recommendedAction}（${review.overallScore} 分，allowPublish=${review.allowPublish}），按草稿放宽规则仍创建草稿供人工审核`;
 }

@@ -9,8 +9,13 @@ import { Logger } from "@zilla/logger";
 import type { ContentImageUploader } from "@src/core/ports/content-publisher.ts";
 import { WEIXIN_TEMPLATE_REGISTRY } from "@src/features/weixin-article/rendering/template-registry.ts";
 import type { WeixinArticleRenderContext } from "@src/features/weixin-article/services/article-render.service.ts";
+import {
+  renderThemedArticle,
+  type ThemedRenderOptions,
+} from "@src/features/weixin-article/rendering/themed-markdown.renderer.ts";
 
 const DYNAMIC_TEMPLATE = "__dynamic__";
+const THEMED_TEMPLATE = "__themed__";
 const logger = new Logger("weixin-article-template-renderer");
 
 export interface DynamicHtmlGenerator {
@@ -32,6 +37,7 @@ export class WeixinArticleTemplateRenderer
       new NoopArticleImageLayoutService(),
     private imageUploader?: ContentImageUploader,
     defaultTemplateType?: string,
+    private themedOptions: ThemedRenderOptions = {},
   ) {
     super("article", defaultTemplateType);
     this.availableTemplates = [
@@ -44,6 +50,7 @@ export class WeixinArticleTemplateRenderer
       "minimal",
       "darktech",
       "dynamic",
+      "themed",
     ];
   }
 
@@ -85,6 +92,7 @@ export class WeixinArticleTemplateRenderer
     this.templates = {
       ...WEIXIN_TEMPLATE_REGISTRY,
       dynamic: DYNAMIC_TEMPLATE,
+      themed: THEMED_TEMPLATE,
     };
   }
 
@@ -102,7 +110,22 @@ export class WeixinArticleTemplateRenderer
     const processedData = await this.imageLayoutService.layoutArticles(data);
 
     let html: string;
-    if (template === DYNAMIC_TEMPLATE) {
+    if (template === THEMED_TEMPLATE) {
+      try {
+        html = await renderThemedArticle(
+          processedData,
+          context,
+          this.themedOptions,
+        );
+      } catch (error) {
+        logger.warn(
+          `主题排版渲染失败，回退 minimal: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+        html = this.renderStaticTemplate(processedData, this.templates.minimal);
+      }
+    } else if (template === DYNAMIC_TEMPLATE) {
       try {
         if (!this.dynamicHtmlGenerator) {
           throw new Error("动态微信模板需要注入 DynamicHtmlGenerator");

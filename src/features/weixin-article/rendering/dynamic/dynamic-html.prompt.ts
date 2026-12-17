@@ -26,7 +26,7 @@ ${brandGuide}
 ${newsroomStyle}
 
 编辑原则：
-1. 先让读者快速抓住本期最重要的信息：第一屏必须有新闻钩子，不要只写栏目名。
+1. 先让读者快速抓住这篇文章最重要的信息：第一屏必须有新闻钩子，不要只写栏目名。
 2. 版式要服务内容，不要把每篇文章套成完全相同的卡片。
 3. 风格要求：${profile.editorialTone}。
 4. 不新增事实，不改写原文观点，不编造来源、数据、作者或链接。
@@ -42,6 +42,7 @@ ${newsroomStyle}
 7. 外部链接不要做成可点击链接，可以在正文中保留来源文字。
 8. 图片必须保留原始 src，使用 <img src="..." alt="..." style="max-width:100%;display:block;margin:...;" />。
 9. 不要使用 table、iframe、video、canvas、form、input。
+10. 不要在正文里输出任何日期或时间（包括文章的发布日期），不要生成刊头/页眉块（例如英文刊名加账号名的组合），也不要把文章标题重复写成正文里的标题行。
 
 排版策略：
 0. 当前 profile 版式口径：${profile.layoutGuidance}
@@ -54,7 +55,7 @@ ${profile.contentAngles.map((item) => `   - ${item}`).join("\n")}
    - 工程/开源：问题场景 + 技术亮点 + 适合谁用
    - 商业/公司：事件 + 背后信号 + 后续影响
 2. 每篇文章的内部结构可以不同，但全篇视觉系统要统一。
-3. 开头可以使用一句编辑判断或新闻钩子，但不要写空泛欢迎语，也不要固定写“本期看点”。
+3. 开头可以使用一句编辑判断或新闻钩子，但不要写空泛欢迎语；全文不得出现「本期」「本期看点」「本期文章」等期刊式表述，这是一篇独立文章。
 4. 自动识别 1-3 个核心观点，用轻量 callout 强调；callout 必须短、具体、有信息量，不能写成“值得关注”。
 5. 列表不要使用 ul/ol/li，使用 section + p 模拟列表。
 6. 多图内容可生成 gallery 风格 section，但仍使用普通 img 标签。
@@ -79,7 +80,6 @@ export function getDynamicHtmlUserPrompt(
   const compactArticles = articles.map((article, index) => ({
     index: index + 1,
     title: article.title,
-    publishDate: article.publishDate,
     url: article.url,
     keywords: article.keywords || [],
     content: compactText(article.content, 1800),
@@ -109,9 +109,9 @@ ${brandGuide}
 ${newsroomStyle}
 
 需要包含：
-1. 一个有信息量的开篇标题区：不要只写“AI 快报”，要体现本期核心主题或最强新闻钩子。
+1. 开篇用一段有信息量的导语直接切入主题：不要把文章标题再写成标题行（微信会在正文上方单独显示标题），也不要写“AI 快报”式空泛刊头。
 2. 一个可快速浏览的导读区；如果素材少，可以用两三句编辑导语替代目录。
-3. 每篇文章的标题、日期、正文和来源提示。
+3. 每篇文章的标题、正文和来源提示。
 4. 根据内容添加少量重点提示块，但不要过度装饰。
 5. 保留已有图片位置和原始图片 src。
 6. 文章之间要有节奏差异，避免每篇都是同样的“标题 + 摘要 + callout”。

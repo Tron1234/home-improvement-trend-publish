@@ -75,9 +75,12 @@ export class WeixinArticleEditorialTopicService {
         messages,
         chatOptions: {
           temperature: 0.35,
+          // 2026-11-25 默认 2000 token 装不下「思考 + 8 个主题的完整 JSON」，
+          // 输出会被截断、归一化后主题为空；放宽到 6000。
+          max_tokens: 6000,
           response_format: { type: "json_object" },
         },
-        maxAttempts: 3,
+        maxAttempts: 2,
         normalize: (raw) =>
           normalizeTopicReport(
             raw,

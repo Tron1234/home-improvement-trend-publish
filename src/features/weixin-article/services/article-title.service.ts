@@ -67,6 +67,7 @@ function normalizeTitleCandidate(value?: string): string {
     .replace(/^["“”'「」『』]+|["“”'「」『』]+$/g, "")
     .replace(/^\d{4}[/-]\d{1,2}[/-]\d{1,2}\s*/i, "")
     .replace(/^\d{1,2}[/-]\d{1,2}[/-]\d{4}\s*/i, "")
+    .replace(/^0x[0-9a-f]+\s*/i, "")
     .replace(/^AI\s*速递\s*[｜|:：-]?\s*/i, "")
     .replace(/^今日\s*AI\s*(速递|快报)\s*[｜|:：-]?\s*/i, "")
     .replace(/[｜|]\s*(来源|Source|via).*/i, "")
@@ -76,8 +77,14 @@ function normalizeTitleCandidate(value?: string): string {
     )
     .replace(/\s+/g, " ")
     .trim();
+  // 纯标点/省略号不是标题（2026-12-07 manual-225a19a3 实证：计划
+  // 给出的标题方向就是 "..."，一路放行到发布，草稿标题成了三个点）。
+  // 去掉标点与空白后有效字数不足 3 个的候选直接淘汰，让候选链
+  // 继续往下走（论文题、决策主线、源文标题都比占位符强）。
+  const meaningful = title.replace(/[\s\p{P}\p{S}]/gu, "");
   if (
     !title ||
+    meaningful.length < 3 ||
     /^AI\s*(趋势)?速递$/i.test(title) ||
     isLowQualityTitle(title)
   ) {
@@ -100,6 +107,11 @@ const lowQualityTitlePatterns = [
   /夺回.*王座/u,
   /杀回来了/u,
   /炸裂|震撼|重磅/u,
+  // 源站页面元信息不是文章标题（2026-12-17 实证：0x08 材料页被
+  // 写成「装修材料页更新到 v1.0.0」）。含版本号更新字样的候选
+  // 直接淘汰，让候选链落到源文标题。
+  /更新到\s*v?\d+\.\d+/iu,
+  /版本标记|页面更新/u,
 ];
 
 function toWeixinTitle(title: string): string {

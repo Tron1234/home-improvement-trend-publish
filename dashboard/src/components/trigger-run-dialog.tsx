@@ -89,7 +89,11 @@ export function TriggerRunDialog(
                 ...basePayload,
                 accountId: accountId || undefined,
                 dryRun,
-                forcePublish: !dryRun,
+                // 固定不强制发布：真实运行只表示创建草稿，不能顺带绕过
+                // 质量门禁。此前 forcePublish: !dryRun 让每次真实运行都
+                // 绕过了审稿拦截（2026-11-27 占位符废稿被发布即此因）；
+                // 确需绕过时改配置里的 qualityGate.forcePublish。
+                forcePublish: false,
                 articlesPerRun: Number(articlesPerRun) || undefined,
               });
             }

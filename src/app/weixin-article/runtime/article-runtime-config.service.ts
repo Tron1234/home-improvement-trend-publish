@@ -361,9 +361,13 @@ export async function resolveArticleRuntimeConfig(
   next.features.article.count = article.count;
   next.features.article.articlesPerRun = article.articlesPerRun;
   next.features.article.dryRun = article.dryRun;
+  // 模板与主题排版选项以配置文件为准（2026-12-15：库里 profile 的
+  // template 是 seed 时的 dynamic，改配置文件 themed 被库值盖掉，
+  // 陶然排版一直没生效；themed 选项也不在库里，必须从配置带过来）。
   next.features.article.renderer = {
-    template: article.renderer.template,
+    template: baseConfig.features.article.renderer.template,
     promptProfile: article.renderer.promptProfile,
+    themed: baseConfig.features.article.renderer.themed,
   };
   next.features.article.publisher = {
     provider: article.publisher.provider,
@@ -1065,6 +1069,7 @@ function readTemplate(
     "product",
     "darktech",
     "dynamic",
+    "themed",
     "random",
   ];
   return text && allowed.includes(text as ArticleTemplateType)

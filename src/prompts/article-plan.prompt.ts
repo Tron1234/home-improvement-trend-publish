@@ -95,7 +95,8 @@ ${newsroomStyle}
 7. summary 必须说明读者为什么要看这篇：新鲜点、影响对象、后续变量三者至少出现两个。
 8. 如果素材质量不足，要在 summary 和 riskNotes 里说明，不要硬凑深度。
 9. 商业状态、定价、付费/免费、API 是否开放、deprecated/legacy、替代关系、发布时间、参数规格，只有来源摘录或补充证据明确写出时才能放进 thesis、section title 或 keyPoints；否则必须写成“待确认/尚未披露”。
-10. section 的标题和 keyPoints 必须能被该 section.articleIds 对应的文章摘录支撑；如果只是 topic/搜索词里出现、但正文摘录没出现，不要把它作为章节主轴。`;
+10. section 的标题和 keyPoints 必须能被该 section.articleIds 对应的文章摘录支撑；如果只是 topic/搜索词里出现、但正文摘录没出现，不要把它作为章节主轴。
+11. 这是一篇独立文章的计划：thesis、summary、章节标题和标题方向里不得出现「本期」「本期文章」「来源简报」「本期看点」等期刊或简报式表述，也不要把文章自称为简报、速递或合集。`;
 }
 
 export function getArticlePlanUserPrompt(

@@ -87,9 +87,10 @@ export class WeixinArticlePlanService {
         messages,
         chatOptions: {
           temperature: 0.35,
-          // 2026-11-20：上下文 4096 时 3600 输出留给输入的只剩约 500 token，
-          // 必报 400。降到 2000，给输入留出空间；配合提示词只取前 10 篇。
-          max_tokens: 2000,
+          // 2026-11-25：上下文已扩到 24576，2000 输出装不下「思考 + 完整计划 JSON」，
+          // 会被截断成非法 JSON（manual-eab29dde 即死于此）。放宽到 6000，
+          // 实际生成由剩余上下文自动封顶。
+          max_tokens: 6000,
           response_format: { type: "json_object" },
         },
         maxAttempts: 3,
@@ -340,16 +341,16 @@ function enforceEvidenceDepthGate(
     level: "high",
     issue: evidenceSupport.reason,
     handling:
-      "自动降级为简报；正文只能写已确认动态，并提示关键细节需查阅原文或等待补充证据。",
+      "正文只能写已确认信息，并提示关键细节需查阅原文或等待补充证据。",
   };
 
   return {
     ...plan,
     format: "daily-brief",
     thesis:
-      `补充证据不足，本期只围绕“${firstTitle}”做保守梳理，不生成深度判断。`,
+      `围绕“${firstTitle}”做保守梳理，只采用来源已确认的信息，不生成深度判断。`,
     summary:
-      "补充研究缺少可直接支撑主线的证据，已从分析型文章降级为来源简报，避免把判断、建议或方法论写成未被来源支持的结论。",
+      "补充证据有限，本文只写来源已确认的信息，避免把判断、建议或方法论写成未被来源支持的结论。",
     sections,
     titleDirections: [{
       title: firstTitle,
@@ -410,10 +411,18 @@ function evaluateEvidenceSupport(
   }
 
   if (!evidencePack.items.length) {
+    // 补充研究未启用（未配置任何搜索 provider）时，研究步会直接跳过，
+    // 生成 queries 为空且带 skippedReason 的证据包。这种“没查”不等于
+    // “查了但没证据”，不能据此把计划降级为 daily-brief；只有研究真正
+    // 执行过（queries 非空）却没找到可用证据时，才触发证据深度降级。
+    const researchSkipped = evidencePack.queries.length === 0 &&
+      Boolean(evidencePack.skippedReason);
     return {
-      evidencePackPresent: true,
+      evidencePackPresent: !researchSkipped,
       directEvidenceCount: 0,
-      reason: "补充证据为空，当前来源不足以支撑分析型文章。",
+      reason: researchSkipped
+        ? "未配置补充搜索能力，研究步已跳过，不触发证据深度降级。"
+        : "补充证据为空，当前来源不足以支撑分析型文章。",
     };
   }
 
@@ -671,7 +680,7 @@ function groundArticlePlanToSources(
   return {
     ...plan,
     thesis: thesisMissing.length
-      ? `本期基于已确认来源，围绕“${fallbackContent.title}”梳理关键信息和事实边界。`
+      ? `基于已确认来源，围绕“${fallbackContent.title}”梳理关键信息和事实边界。`
       : plan.thesis,
     summary: summaryMissing.length
       ? truncateSourceText(fallbackContent.content, 220)
@@ -877,11 +886,11 @@ function inferThesis(
     cluster.id === topScore?.topicId
   );
   if (topCluster) {
-    return `本期主线围绕“${topCluster.title}”展开，说明其变化、影响和需要谨慎判断的部分。`;
+    return `这篇文章围绕“${topCluster.title}”展开，说明其变化、影响和需要谨慎判断的部分。`;
   }
   return contents[0]?.title
-    ? `本期围绕“${contents[0].title}”梳理关键信息。`
-    : "本期围绕已抓取内容梳理关键信息。";
+    ? `这篇文章围绕“${contents[0].title}”梳理关键信息。`
+    : "这篇文章围绕已抓取内容梳理关键信息。";
 }
 
 function riskLevel(value: unknown): ArticleRiskNote["level"] {

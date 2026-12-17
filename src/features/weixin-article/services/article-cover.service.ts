@@ -12,6 +12,7 @@ import {
 import { redactError } from "@src/utils/security/redact.ts";
 import type { JsonObject } from "@src/core/ports/runtime-config-store.ts";
 import { formatAccountBrandGuide } from "@src/prompts/account-brand.ts";
+import { detectThemedStyle } from "@src/integrations/image/providers/comfyui/comfyui-image-generator.ts";
 
 const logger = new Logger("weixin-article-cover-service");
 // Flux 出图约 197 秒，150 秒会在第一次出图时就超时失败。
@@ -36,6 +37,8 @@ interface ArticleCoverImageRequest {
   prompt_text_zh?: string;
   generate_mode: "generate";
   generate_num: 1;
+  /** 图片风格 id，ComfyUI 生成器据此切换风格 LoRA；其他 provider 忽略。 */
+  style?: string;
 }
 
 export interface CoverGenerationResult {
@@ -138,6 +141,9 @@ export class WeixinArticleCoverService {
           ].filter(Boolean).join(" | "),
           generate_mode: "generate",
           generate_num: 1,
+          // 封面跟随文章风格主题；非风格文不传，生成器默认古典奶油
+          // 做账号识别（2026-12-11 用户定多风格规则）。
+          style: detectThemedStyle(coverTitle) ?? undefined,
         });
       },
       this.timeouts.generationMs,

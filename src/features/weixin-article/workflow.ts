@@ -241,6 +241,50 @@ export class WeixinArticleWorkflow {
             );
             result = allContents;
           }
+          // 已发布源文硬过滤（2026-12-10）：向量去重失效期间的兜底防线。
+          // 编辑记忆里 dryRun=false 的记录代表真实发过的文章，其 sourceUrls
+          // 命中的抓取内容直接排除，避免同一篇源文隔几天被重复选题
+          // （2026-12-07 与 12-09 两次选中同一篇采买清单源文）。
+          // 记忆读取失败、或过滤会清空内容池时不拦截，记警告后继续。
+          if (!dryRun && result.length > 0) {
+            try {
+              const memory = await this.dependencies.runtime
+                .editorialMemoryStore.getContext({
+                  profileId: this.dependencies.config.profileId,
+                  accountId: this.dependencies.config.accountId,
+                  strictAccount: Boolean(this.dependencies.config.accountId),
+                  recentLimit: 10,
+                  sourceLimit: 25,
+                });
+              const publishedUrls = new Set(
+                memory.recentArticles
+                  .filter((article) => !article.dryRun)
+                  .flatMap((article) => article.sourceUrls),
+              );
+              if (publishedUrls.size > 0) {
+                const filtered = result.filter((content) =>
+                  !publishedUrls.has(content.url)
+                );
+                if (filtered.length === 0) {
+                  logger.warn(
+                    `[PublishedFilter] 已发布源文过滤将清空内容池（共 ${result.length} 篇），回退为不过滤继续`,
+                  );
+                } else if (filtered.length < result.length) {
+                  logger.info(
+                    `[PublishedFilter] 已发布源文硬过滤：移除 ${result.length - filtered.length} 篇已发源文，剩余 ${filtered.length} 篇`,
+                  );
+                  result = filtered;
+                }
+              }
+            } catch (error) {
+              const message = error instanceof Error
+                ? error.message
+                : String(error);
+              logger.warn(
+                `[PublishedFilter] 编辑记忆读取失败，跳过已发布过滤: ${message}`,
+              );
+            }
+          }
           const ref = await artifactStore.putJson(
             artifactStore.createRunKey(runId, "03-unique-contents", "json"),
             result,
@@ -257,7 +301,7 @@ export class WeixinArticleWorkflow {
         "plan-editorial-topics",
         {
           retries: { limit: 1, delay: "2 second", backoff: "linear" },
-          timeout: "8 minutes",
+          timeout: "45 minutes",
         },
         async () => {
           const uniqueContents = await artifactStore
@@ -353,7 +397,7 @@ export class WeixinArticleWorkflow {
         "decide-editorial-strategy",
         {
           retries: { limit: 1, delay: "2 second", backoff: "linear" },
-          timeout: "8 minutes",
+          timeout: "30 minutes",
         },
         async () => {
           const uniqueContents = await artifactStore
@@ -393,7 +437,7 @@ export class WeixinArticleWorkflow {
         "process-contents",
         {
           retries: { limit: 2, delay: "5 second", backoff: "exponential" },
-          timeout: "15 minutes",
+          timeout: "60 minutes",
         },
         async () => {
           const rankedContents = await artifactStore
@@ -638,7 +682,7 @@ export class WeixinArticleWorkflow {
       `plan-article${suffix}`,
       {
         retries: { limit: 1, delay: "2 second", backoff: "linear" },
-        timeout: "8 minutes",
+        timeout: "40 minutes",
       },
       async () => {
         const planInputContents = await artifactStore
@@ -695,7 +739,7 @@ export class WeixinArticleWorkflow {
       `draft-article-content${suffix}`,
       {
         retries: { limit: 1, delay: "2 second", backoff: "linear" },
-        timeout: "10 minutes",
+        timeout: "45 minutes",
       },
       async () => {
         const templateData = await artifactStore
@@ -784,14 +828,14 @@ export class WeixinArticleWorkflow {
       `render-article-template${suffix}`,
       {
         retries: { limit: 0, delay: "2 second", backoff: "linear" },
-        timeout: "12 minutes",
+        timeout: "45 minutes",
       },
       async () => {
         const templateData = await artifactStore
           .getJson<WeixinTemplate[]>(draftedTemplateDataRef);
         const html = await this.dependencies.renderService.render(
           templateData,
-          { articlePlan },
+          { articlePlan, title: summaryTitle },
         );
         const ref = await artifactStore.putText(
           artifactStore.createRunKey(runId, `12-rendered-article${suffix}`, "html"),
@@ -812,7 +856,7 @@ export class WeixinArticleWorkflow {
       `review-article-quality${suffix}`,
       {
         retries: { limit: 1, delay: "2 second", backoff: "linear" },
-        timeout: "8 minutes",
+        timeout: "35 minutes",
       },
       async () => {
         const renderedTemplate = await artifactStore.getText(
@@ -874,7 +918,7 @@ export class WeixinArticleWorkflow {
           `revise-article-round-${round}${suffix}`,
           {
             retries: { limit: 1, delay: "2 second", backoff: "linear" },
-            timeout: "8 minutes",
+            timeout: "45 minutes",
           },
           async () => {
             const currentHtml = await artifactStore.getText(finalHtmlRef);
@@ -927,7 +971,7 @@ export class WeixinArticleWorkflow {
           `review-revised-article-round-${round}${suffix}`,
           {
             retries: { limit: 1, delay: "2 second", backoff: "linear" },
-            timeout: "8 minutes",
+            timeout: "35 minutes",
           },
           async () => {
             const result = await this.dependencies.qualityReviewService
@@ -1088,8 +1132,14 @@ export class WeixinArticleWorkflow {
       thesis: articlePlan.thesis,
       keywords: extractTopicKeywords(topicReport),
       topicTitles: topicReport.clusters.map((cluster) => cluster.title),
+      // 只记录本篇实际选用的源文 URL（按计划的 sourceArticleIds 过滤），
+      // 不再把整批已处理内容的 URL 都记为“已发布”，否则硬过滤会误伤
+      // 只是被处理过、从未发过的源文。
       sourceUrls: extractSourceUrls(
-        await artifactStore.getJson<ScrapedContent[]>(processedContentsRef),
+        (await artifactStore.getJson<ScrapedContent[]>(processedContentsRef))
+          .filter((content) =>
+            articlePlan.sourceArticleIds.includes(content.id)
+          ),
       ),
       qualityScore: finalReview.overallScore,
       publishStatus: publishResult.status,
@@ -1176,8 +1226,14 @@ export class WeixinArticleWorkflow {
     if (event.payload.forcePublish) {
       return false;
     }
-    if (event.payload.dryRun) {
-      return true;
+    // 触发方显式给了 dryRun 就以它为准。看板弹窗每次都显式传：
+    // 勾选 dry-run 传 true，取消勾选（用户确认创建微信草稿）传 false。
+    // 此前 false 不被当作明确指令，会穿透到方案默认值（库里为 true），
+    // 导致用户明明选了真实运行、整轮却按 dry-run 执行、不建草稿
+    // （2026-11-30 manual-e96dcafc 实证）。定时与矩阵触发都显式传
+    // dryRun，不受影响；未传的调用方继续用方案默认值兜底。
+    if (typeof event.payload.dryRun === "boolean") {
+      return event.payload.dryRun;
     }
     return this.dependencies.config.dryRun;
   }

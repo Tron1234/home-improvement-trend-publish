@@ -339,7 +339,7 @@ function normalizeTimeoutMs(value?: number): number {
   if (!Number.isFinite(timeout)) {
     return 300000;
   }
-  return Math.max(30000, Math.min(Math.floor(timeout), 600000));
+  return Math.max(30000, Math.min(Math.floor(timeout), 1800000));
 }
 
 function normalizeMaxAttempts(value?: number): number {
